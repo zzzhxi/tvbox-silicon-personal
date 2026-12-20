@@ -1,4 +1,4 @@
-name: Yingxia Personal Apple builds
+name: Yingxia Personal iOS build
 
 on:
   push:
@@ -20,11 +20,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: macos-arm64
-            scheme: TVBox-macOS
-            destination: platform=macOS
-            output: Debug/TVBox-macOS.app
-            bundle: io.github.zzzhxi.yingxiapersonal.macos
           - target: ios-arm64-unsigned
             scheme: TVBox-iOS
             destination: generic/platform=iOS
@@ -60,21 +55,12 @@ jobs:
           Scripts/build-apple-mpv.sh
           Scripts/build-apple-aether.sh
       - name: Build plug-in runtimes
-        env:
-          TARGET: ${{ matrix.target }}
         run: |
+          # XcodeGen validates all targets; only macOS reads these two directories.
+          mkdir -p build/ScriptHost build/PythonHost
           Scripts/build-java-host.sh
-          case "$TARGET" in
-            macos-arm64)
-              Scripts/build-script-host.sh
-              Scripts/build-python-host.sh
-              ;;
-            ios-arm64-unsigned)
-              Scripts/package-apple-runtime.sh ios
-              Scripts/build-apple-python.sh ios
-              ;;
-            *) exit 2 ;;
-          esac
+          Scripts/package-apple-runtime.sh ios
+          Scripts/build-apple-python.sh ios
       - name: Compile and verify app
         env:
           SCHEME: ${{ matrix.scheme }}
@@ -87,13 +73,8 @@ jobs:
             -destination "$DESTINATION" -derivedDataPath build/PersonalDerivedData \
             ARCHS=arm64 CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM= AETHER=0 build
           app="build/PersonalDerivedData/Build/Products/$OUTPUT"
-          if [[ "$SCHEME" == TVBox-macOS ]]; then
-            plist="$app/Contents/Info.plist"
-            executable="$app/Contents/MacOS"
-          else
-            plist="$app/Info.plist"
-            executable="$app"
-          fi
+          plist="$app/Info.plist"
+          executable="$app"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$plist")" = "$BUNDLE"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleDisplayName' "$plist")" = 'Yingxia Personal'
           binary="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$plist")"
@@ -102,19 +83,13 @@ jobs:
           Scripts/check-aether-frameworks.sh "$app"
       - name: Package build and source identification
         env:
-          TARGET: ${{ matrix.target }}
           OUTPUT: ${{ matrix.output }}
         run: |
           app="build/PersonalDerivedData/Build/Products/$OUTPUT"
           mkdir -p dist
-          if [[ "$TARGET" == macos-arm64 ]]; then
-            ditto "$app" "build/Yingxia Personal.app"
-            ditto -c -k --sequesterRsrc --keepParent "build/Yingxia Personal.app" dist/yingxia-personal-macos-arm64.zip
-          else
-            mkdir -p build/Payload
-            ditto "$app" build/Payload/YingxiaPersonal.app
-            ditto -c -k --keepParent build/Payload dist/yingxia-personal-ios-arm64-unsigned.ipa
-          fi
+          mkdir -p build/Payload
+          ditto "$app" build/Payload/YingxiaPersonal.app
+          ditto -c -k --keepParent build/Payload dist/yingxia-personal-ios-arm64-unsigned.ipa
           cp LICENSE Docs/THIRD_PARTY_NOTICES.md dist/
           printf 'Corresponding source: %s/%s/tree/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA" > dist/SOURCE.txt
           (cd dist && shasum -a 256 yingxia-personal-* > SHA256SUMS.txt)
