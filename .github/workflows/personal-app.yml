@@ -98,7 +98,7 @@ jobs:
           ditto "$app" "$payload"
           Scripts/check-aether-frameworks.sh "$payload"
           for component in \
-            JavaHost/host.jar lib/modules \
+            JavaHost/host.jar lib/lib/modules \
             Frameworks/Python.framework/Python Frameworks/NodeMobile.framework/NodeMobile \
             NodeHost/LICENSE.node PlugIns/YingxiaWidgets.appex/YingxiaWidgets; do
             if [[ ! -s "$payload/$component" ]]; then
