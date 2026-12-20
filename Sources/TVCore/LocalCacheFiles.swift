@@ -15,7 +15,7 @@ import Foundation
 public enum LocalCacheFiles {
     public static func clears(_ path: String, bundleID: String? = Bundle.main.bundleIdentifier) -> Bool {
         if path.contains("/Library/Caches/YingxiaMedia-v1/") || path.contains("/Library/Caches/YingxiaMusic-v1/")
-            || path.contains("/com.tvbox.yingxia/MangaImages/")
+            || path.contains("/io.github.zzzhxi.yingxiapersonal/MangaImages/")
             || path.contains("/Library/Caches/BufferAhead/")
             || path.contains("/Library/Caches/NovelReadAloud/")
             || path.contains("/Library/Caches/SubtitleDownloads/") { return true }

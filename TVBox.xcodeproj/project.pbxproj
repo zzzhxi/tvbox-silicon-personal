@@ -3466,8 +3466,8 @@
 				PRODUCT_NAME = YingxiaWidgets;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
-				YINGXIA_APP_GROUP = "WWNM49L69R.$(YINGXIA_APP_ID)";
-				YINGXIA_APP_ID = com.jo32.yingxia.macos;
+				YINGXIA_APP_GROUP = "group.$(YINGXIA_APP_ID)";
+				YINGXIA_APP_ID = io.github.zzzhxi.yingxiapersonal.macos;
 			};
 			name = Debug;
 		};
@@ -3530,7 +3530,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				ICLOUD_ENTITLEMENTS = "";
-				INFOPLIST_KEY_CFBundleDisplayName = Yingxia;
+				INFOPLIST_KEY_CFBundleDisplayName = "Yingxia Personal";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.entertainment";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
@@ -3569,8 +3569,8 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "$(YINGXIA_APP_ID)";
 				SDKROOT = macosx;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) $(AETHER_CONDITION_$(AETHER))";
-				YINGXIA_APP_GROUP = "WWNM49L69R.$(YINGXIA_APP_ID)";
-				YINGXIA_APP_ID = com.jo32.yingxia.macos;
+				YINGXIA_APP_GROUP = "group.$(YINGXIA_APP_ID)";
+				YINGXIA_APP_ID = io.github.zzzhxi.yingxiapersonal.macos;
 			};
 			name = Release;
 		};
@@ -3607,7 +3607,7 @@
 				YINGXIA_ALTERNATE_ICONS = "AppIcon-MediaPocketGray AppIcon-MediaLayers AppIcon-PlayTriangle AppIcon-SealMusic AppIcon-ShibaManga AppIcon-CatCinema AppIcon-AnimalTrio AppIcon-Panda AppIcon-Arc AppIcon-Classic AppIcon-Aurora AppIcon-Porcelain AppIcon-Obsidian AppIcon-Azure AppIcon-Daybreak AppIcon-Iris AppIcon-Lagoon AppIcon-RoseQuartz AppIcon-Citrus AppIcon-Cosmic AppIcon-BlackGold AppIcon-Pink";
 				YINGXIA_APP_GROUP = "group.$(YINGXIA_APP_ID)";
 				YINGXIA_APP_ICON = AppIcon;
-				YINGXIA_APP_ID = com.jo32.yingxia.ios;
+				YINGXIA_APP_ID = io.github.zzzhxi.yingxiapersonal.ios;
 			};
 			name = Release;
 		};
@@ -3628,7 +3628,7 @@
 				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				YINGXIA_APP_GROUP = "group.$(YINGXIA_APP_ID)";
-				YINGXIA_APP_ID = com.jo32.yingxia.ios;
+				YINGXIA_APP_ID = io.github.zzzhxi.yingxiapersonal.ios;
 			};
 			name = Release;
 		};
@@ -3643,7 +3643,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.jo32.yingxia.tv.shelf;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.zzzhxi.yingxiapersonal.tv.shelf;
 				SDKROOT = appletvos;
 				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = 3;
@@ -3667,8 +3667,8 @@
 				PRODUCT_NAME = YingxiaWidgets;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
-				YINGXIA_APP_GROUP = "WWNM49L69R.$(YINGXIA_APP_ID)";
-				YINGXIA_APP_ID = com.jo32.yingxia.macos;
+				YINGXIA_APP_GROUP = "group.$(YINGXIA_APP_ID)";
+				YINGXIA_APP_ID = io.github.zzzhxi.yingxiapersonal.macos;
 			};
 			name = Release;
 		};
@@ -3695,7 +3695,7 @@
 					"@executable_path/Frameworks",
 				);
 				OTHER_LDFLAGS = "$(inherited) -Wl,-force_load,$(SRCROOT)/build/AppleRuntime/$(PLATFORM_NAME)/lib/libTVAppleRuntime.a -Wl,-export_dynamic -lc++ -lz -liconv -framework Security -framework CoreGraphics";
-				PRODUCT_BUNDLE_IDENTIFIER = com.jo32.yingxia.tv;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.zzzhxi.yingxiapersonal.tv;
 				SDKROOT = appletvos;
 				STRIP_STYLE = "non-global";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) $(AETHER_CONDITION_$(AETHER))";
@@ -3714,7 +3714,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.jo32.yingxia.tv.shelf;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.zzzhxi.yingxiapersonal.tv.shelf;
 				SDKROOT = appletvos;
 				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = 3;
@@ -3754,7 +3754,7 @@
 				YINGXIA_ALTERNATE_ICONS = "AppIcon-MediaPocketGray AppIcon-MediaLayers AppIcon-PlayTriangle AppIcon-SealMusic AppIcon-ShibaManga AppIcon-CatCinema AppIcon-AnimalTrio AppIcon-Panda AppIcon-Arc AppIcon-Classic AppIcon-Aurora AppIcon-Porcelain AppIcon-Obsidian AppIcon-Azure AppIcon-Daybreak AppIcon-Iris AppIcon-Lagoon AppIcon-RoseQuartz AppIcon-Citrus AppIcon-Cosmic AppIcon-BlackGold AppIcon-Pink";
 				YINGXIA_APP_GROUP = "group.$(YINGXIA_APP_ID)";
 				YINGXIA_APP_ICON = AppIcon;
-				YINGXIA_APP_ID = com.jo32.yingxia.ios;
+				YINGXIA_APP_ID = io.github.zzzhxi.yingxiapersonal.ios;
 			};
 			name = Debug;
 		};
@@ -3781,7 +3781,7 @@
 					"@executable_path/Frameworks",
 				);
 				OTHER_LDFLAGS = "$(inherited) -Wl,-force_load,$(SRCROOT)/build/AppleRuntime/$(PLATFORM_NAME)/lib/libTVAppleRuntime.a -Wl,-export_dynamic -lc++ -lz -liconv -framework Security -framework CoreGraphics";
-				PRODUCT_BUNDLE_IDENTIFIER = com.jo32.yingxia.tv;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.zzzhxi.yingxiapersonal.tv;
 				SDKROOT = appletvos;
 				STRIP_STYLE = "non-global";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) $(AETHER_CONDITION_$(AETHER))";
@@ -3842,7 +3842,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				ICLOUD_ENTITLEMENTS = "";
-				INFOPLIST_KEY_CFBundleDisplayName = Yingxia;
+				INFOPLIST_KEY_CFBundleDisplayName = "Yingxia Personal";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.entertainment";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
@@ -3876,7 +3876,7 @@
 				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				YINGXIA_APP_GROUP = "group.$(YINGXIA_APP_ID)";
-				YINGXIA_APP_ID = com.jo32.yingxia.ios;
+				YINGXIA_APP_ID = io.github.zzzhxi.yingxiapersonal.ios;
 			};
 			name = Debug;
 		};
@@ -3901,8 +3901,8 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "$(YINGXIA_APP_ID)";
 				SDKROOT = macosx;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) $(AETHER_CONDITION_$(AETHER))";
-				YINGXIA_APP_GROUP = "WWNM49L69R.$(YINGXIA_APP_ID)";
-				YINGXIA_APP_ID = com.jo32.yingxia.macos;
+				YINGXIA_APP_GROUP = "group.$(YINGXIA_APP_ID)";
+				YINGXIA_APP_ID = io.github.zzzhxi.yingxiapersonal.macos;
 			};
 			name = Debug;
 		};

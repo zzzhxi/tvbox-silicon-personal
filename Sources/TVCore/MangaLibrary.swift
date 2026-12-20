@@ -8,9 +8,9 @@ public enum MangaLibrary {
     public static var root: URL {
         #if os(tvOS)
         // tvOS apps have no persistent Application Support; Caches is what they keep.
-        URL.cachesDirectory.appending(path: "com.tvbox.yingxia/Manga", directoryHint: .isDirectory)
+        URL.cachesDirectory.appending(path: "io.github.zzzhxi.yingxiapersonal/Manga", directoryHint: .isDirectory)
         #else
-        URL.applicationSupportDirectory.appending(path: "com.tvbox.yingxia/Manga", directoryHint: .isDirectory)
+        URL.applicationSupportDirectory.appending(path: "io.github.zzzhxi.yingxiapersonal/Manga", directoryHint: .isDirectory)
         #endif
     }
 
@@ -120,7 +120,7 @@ public actor MangaImages {
     private var thumbnailOrder: [String] = []
     private var thumbnailBytes = 0
     /// The reading cache: one file per image, named by its key's hash, indexed by size and last use (`MangaImageIndex`).
-    static var folder: URL { URL.cachesDirectory.appending(path: "com.tvbox.yingxia/MangaImages", directoryHint: .isDirectory) }
+    static var folder: URL { URL.cachesDirectory.appending(path: "io.github.zzzhxi.yingxiapersonal/MangaImages", directoryHint: .isDirectory) }
 
     private static func name(_ key: String) -> String { PluginChecksum.sha256(Data(key.utf8)) }
     private static func file(_ key: String) -> URL { folder.appendingPathComponent(name(key)) }

@@ -665,7 +665,7 @@ extension Data {
 /// storage, not UserDefaults'.
 public enum AccountKeychain {
     static var service: String {
-        "com.jo32.yingxia.account" + (UserDefaults.standard.bool(forKey: "qaIsolatedData") ? ".qa" : "")
+        "io.github.zzzhxi.yingxiapersonal.account" + (UserDefaults.standard.bool(forKey: "qaIsolatedData") ? ".qa" : "")
     }
 
     private static func query(_ account: String) -> [String: Any] {

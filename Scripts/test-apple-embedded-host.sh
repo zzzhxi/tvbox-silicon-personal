@@ -39,7 +39,7 @@ static void runJVM(void) {
 
 ''' + s[b:]
 (app.parent/'EmbeddedTestMain.m').write_text(s)
-info=dict(CFBundleIdentifier='com.tvbox.yingxia.EmbeddedHostTest',CFBundleExecutable='EmbeddedHostTest',CFBundleName='Embedded Host Test',CFBundleVersion='1',CFBundleShortVersionString='1.0',CFBundlePackageType='APPL',MinimumOSVersion='17.0',UIDeviceFamily=[int(sys.argv[2])],UILaunchScreen={},UIApplicationSceneManifest={'UIApplicationSupportsMultipleScenes':False,'UISceneConfigurations':{'UIWindowSceneSessionRoleApplication':[{'UISceneConfigurationName':'Runtime','UISceneDelegateClassName':'SpikeSceneDelegate'}]}})
+info=dict(CFBundleIdentifier='io.github.zzzhxi.yingxiapersonal.EmbeddedHostTest',CFBundleExecutable='EmbeddedHostTest',CFBundleName='Embedded Host Test',CFBundleVersion='1',CFBundleShortVersionString='1.0',CFBundlePackageType='APPL',MinimumOSVersion='17.0',UIDeviceFamily=[int(sys.argv[2])],UILaunchScreen={},UIApplicationSceneManifest={'UIApplicationSupportsMultipleScenes':False,'UISceneConfigurations':{'UIWindowSceneSessionRoleApplication':[{'UISceneConfigurationName':'Runtime','UISceneDelegateClassName':'SpikeSceneDelegate'}]}})
 (app/'Info.plist').write_bytes(plistlib.dumps(info))
 PY
 clang++ -target "$TRIPLE" -isysroot "$(xcrun --sdk "$PLATFORM" --show-sdk-path)" -fobjc-arc -I "$OUT/include" \

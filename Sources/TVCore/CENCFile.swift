@@ -192,7 +192,7 @@ actor CENCFiles {
     // Complete-file preparation is only for explicit offline downloads. Playback uses CENCStreams.
     static let shared = CENCFiles()
     private let server = LocalMediaServer()
-    private let root = URL.cachesDirectory.appending(path: "com.tvbox.yingxia/ProtectedMedia")
+    private let root = URL.cachesDirectory.appending(path: "io.github.zzzhxi.yingxiapersonal/ProtectedMedia")
 
     func prepare(url: URL, backups: [URL] = [], key: String, headers: [String: String], retry: [String: String] = [:], http: HTTPClient) async throws -> URL {
         guard key.count == 32, key.allSatisfy(\.isHexDigit) else { throw CENCBoxes.Failure.invalid }

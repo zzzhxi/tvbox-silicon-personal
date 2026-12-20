@@ -475,7 +475,6 @@ struct MusicMacNowPlaying: View {
         .transition(.opacity)
         .animation(.smooth(duration: 0.35), value: showing)
         .onChange(of: skin) { _, skin in MusicSkinAccess.shared.chose(skin) }
-        .modifier(MusicSkinRefusalToast())
         .background {
             // Escape closes; Close itself is in the window's toolbar (NowPlayingWindowChrome).
             Button(L10n.text("Close")) { music.presentsPlayer = false }.keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true)

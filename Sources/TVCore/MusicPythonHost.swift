@@ -32,7 +32,7 @@ actor MusicPythonHost {
     /// since a music source keeps no sign-ins and everything in it can be fetched again.
     static var storageRoot: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("com.tvbox.yingxia/MusicPython", isDirectory: true)
+            .appendingPathComponent("io.github.zzzhxi.yingxiapersonal/MusicPython", isDirectory: true)
     }
 
     func request(id: String, script: String, function: String, argument: String, seconds: Double) async throws -> String {

@@ -97,7 +97,7 @@ $WIDGET_DEPENDENCIES
     settings:
       SWIFT_VERSION: '6.0'
       OTHER_SWIFT_FLAGS: \$(inherited) -Xfrontend -disable-dynamic-actor-isolation
-      PRODUCT_BUNDLE_IDENTIFIER: com.tvbox.yingxia.qa.history
+      PRODUCT_BUNDLE_IDENTIFIER: io.github.zzzhxi.yingxiapersonal.qa.history
       ENABLE_DEBUG_DYLIB: NO
       GENERATE_INFOPLIST_FILE: YES
       ASSETCATALOG_COMPILER_APPICON_NAME: ''
@@ -132,7 +132,7 @@ $WIDGET_DEPENDENCIES
       - target: PlaybackHistoryQA
     settings:
       SWIFT_VERSION: '6.0'
-      PRODUCT_BUNDLE_IDENTIFIER: com.tvbox.yingxia.qa.history-tests
+      PRODUCT_BUNDLE_IDENTIFIER: io.github.zzzhxi.yingxiapersonal.qa.history-tests
       GENERATE_INFOPLIST_FILE: YES
 schemes:
   PlaybackHistory:

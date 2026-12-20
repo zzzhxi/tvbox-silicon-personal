@@ -221,9 +221,9 @@ public final class MusicExtensionLibrary: @unchecked Sendable {
     static var defaultFolder: URL {
         #if os(tvOS)
         // tvOS only permits Caches; a cleared script is fetched again from where it came from.
-        URL.cachesDirectory.appending(path: "com.tvbox.yingxia/MusicExtensions", directoryHint: .isDirectory)
+        URL.cachesDirectory.appending(path: "io.github.zzzhxi.yingxiapersonal/MusicExtensions", directoryHint: .isDirectory)
         #else
-        URL.applicationSupportDirectory.appending(path: "com.tvbox.yingxia/MusicExtensions", directoryHint: .isDirectory)
+        URL.applicationSupportDirectory.appending(path: "io.github.zzzhxi.yingxiapersonal/MusicExtensions", directoryHint: .isDirectory)
         #endif
     }
     static let defaultsKey = "musicExtensions"

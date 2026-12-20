@@ -794,7 +794,7 @@ enum QALaunch {
             #if os(iOS)
             // The sheet a scanned Apple TV code opens, for a TV at a made-up address.
             case "douyin-handoff":
-                if let link = DouyinHandoff.Link(URL(string: "yingxia://douyin-login?host=192.168.1.20&port=50000&key=" + String(repeating: "A", count: 43))!) {
+                if let link = DouyinHandoff.Link(URL(string: "yingxiapersonal://douyin-login?host=192.168.1.20&port=50000&key=" + String(repeating: "A", count: 43))!) {
                     DouyinHandoffView(link: link)
                 }
             #endif

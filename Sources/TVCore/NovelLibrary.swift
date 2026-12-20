@@ -5,9 +5,9 @@ public enum NovelLibrary {
     public static var root: URL {
         #if os(tvOS)
         // tvOS apps have no persistent Application Support; Caches is what they keep.
-        URL.cachesDirectory.appending(path: "com.tvbox.yingxia/Novels", directoryHint: .isDirectory)
+        URL.cachesDirectory.appending(path: "io.github.zzzhxi.yingxiapersonal/Novels", directoryHint: .isDirectory)
         #else
-        URL.applicationSupportDirectory.appending(path: "com.tvbox.yingxia/Novels", directoryHint: .isDirectory)
+        URL.applicationSupportDirectory.appending(path: "io.github.zzzhxi.yingxiapersonal/Novels", directoryHint: .isDirectory)
         #endif
     }
     /// Where a book's offline copy lives: its table of contents and the chapters read or saved (#1816).
@@ -17,11 +17,11 @@ public enum NovelLibrary {
     /// the text again. Apple TV has only Caches. `NovelBooks` keeps the folder under `textLimit` on every system.
     /// Text saved in Caches by earlier versions moves over once.
     static let cache: URL = {
-        let caches = URL.cachesDirectory.appending(path: "com.tvbox.yingxia/NovelText", directoryHint: .isDirectory)
+        let caches = URL.cachesDirectory.appending(path: "io.github.zzzhxi.yingxiapersonal/NovelText", directoryHint: .isDirectory)
         #if os(tvOS)
         return caches
         #else
-        var folder = URL.applicationSupportDirectory.appending(path: "com.tvbox.yingxia/NovelText", directoryHint: .isDirectory)
+        var folder = URL.applicationSupportDirectory.appending(path: "io.github.zzzhxi.yingxiapersonal/NovelText", directoryHint: .isDirectory)
         let manager = FileManager.default
         if !manager.fileExists(atPath: folder.path), manager.fileExists(atPath: caches.path) {
             try? manager.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)

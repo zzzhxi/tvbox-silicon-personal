@@ -49,7 +49,7 @@ xcrun --sdk "$SDK" clang++ -target "$TRIPLE" -isysroot "$(xcrun --sdk "$SDK" --s
 python3 - "$APP" "$FAMILY" <<'PY'
 import pathlib, plistlib, sys
 app = pathlib.Path(sys.argv[1])
-info = dict(CFBundleIdentifier='com.tvbox.yingxia.RuntimeSpike', CFBundleExecutable='RuntimeSpike',
+info = dict(CFBundleIdentifier='io.github.zzzhxi.yingxiapersonal.RuntimeSpike', CFBundleExecutable='RuntimeSpike',
             CFBundleName='Runtime Spike', CFBundleVersion='1', CFBundleShortVersionString='1.0',
             CFBundlePackageType='APPL', MinimumOSVersion='17.0', UIDeviceFamily=[int(sys.argv[2])],
             UILaunchScreen={}, UIApplicationSceneManifest={

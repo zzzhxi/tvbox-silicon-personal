@@ -14,7 +14,7 @@ public struct DouyinAccount: Codable, Equatable, Sendable {
     public init(cookie: String = "", name: String = "") { self.cookie = cookie; self.name = name }
     public var signedIn: Bool { cookie.contains("sessionid=") }
 
-    /// In the Keychain (#3782). It used to be a plain `com.tvbox.yingxia/Douyin/account.json` (Caches and user
+    /// In the Keychain (#3782). It used to be a plain `io.github.zzzhxi.yingxiapersonal/Douyin/account.json` (Caches and user
     /// defaults on tvOS); the first read moves it in and deletes it.
     static let vault = SecretVault.signIn("douyin-account", folder: "Douyin", defaultsKey: "douyinAccount")
 
@@ -48,11 +48,11 @@ public struct DouyinAccount: Codable, Equatable, Sendable {
 }
 
 /// Moves a Douyin sign-in from the iPhone app to an Apple TV. The TV listens on the local network
-/// and shows a code holding `yingxia://douyin-login?host=…&port=…&key=…`; scanning it with the
+/// and shows a code holding `yingxiapersonal://douyin-login?host=…&port=…&key=…`; scanning it with the
 /// iPhone's camera opens the app, which sends the account sealed with that one-time key
 /// (AES-GCM), so nothing readable crosses the network and only the code's holder can send.
 public enum DouyinHandoff {
-    public static let scheme = "yingxia"
+    public static let scheme = "yingxiapersonal"
     public static let action = "douyin-login"
 
     /// A TV's handoff address, as its code carries it.

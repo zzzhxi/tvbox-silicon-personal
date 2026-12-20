@@ -316,7 +316,7 @@ public actor EmbeddedNodeHost {
         #else
         let directory = FileManager.SearchPathDirectory.applicationSupportDirectory
         #endif
-        let root = manager.urls(for: directory, in: .userDomainMask)[0].appendingPathComponent("com.tvbox.yingxia/EmbeddedNode", isDirectory: true)
+        let root = manager.urls(for: directory, in: .userDomainMask)[0].appendingPathComponent("io.github.zzzhxi.yingxiapersonal/EmbeddedNode", isDirectory: true)
         try? manager.createDirectory(at: root, withIntermediateDirectories: true)
         var excluded = root
         var values = URLResourceValues()

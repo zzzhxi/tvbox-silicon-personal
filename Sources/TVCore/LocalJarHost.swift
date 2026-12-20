@@ -84,7 +84,7 @@ public actor LocalJarHost {
         if let existing = sessions[key] { entry = existing }
         else {
             let task = Task {
-                let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("com.tvbox.yingxia/JarHost", isDirectory: true)
+                let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("io.github.zzzhxi.yingxiapersonal/JarHost", isDirectory: true)
                 let job = root.appendingPathComponent("Sessions/" + UUID().uuidString, isDirectory: true)
                 // Marked before the folder exists, so clearing the plugin cache never takes a starting session's.
                 JarHostSessions.started(job)
@@ -419,7 +419,7 @@ enum JarHostSessions {
     nonisolated(unsafe) private static var live: Set<String> = []
 
     static var root: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("com.tvbox.yingxia/JarHost/Sessions", isDirectory: true)
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("io.github.zzzhxi.yingxiapersonal/JarHost/Sessions", isDirectory: true)
     }
 
     static func started(_ job: URL) { lock.withLock { _ = live.insert(job.standardizedFileURL.path) } }

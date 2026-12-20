@@ -234,7 +234,7 @@ private struct MusicNativePlayer: UIViewControllerRepresentable {
             items.append(SkipTimesMenu.make(music.skipSettings, set: { music.applySkipSettings($0) }, mark: { music.markSkip(intro: $0) }))
         }
         // How this screen looks; also in Music Settings.
-        let skin = MusicPlayerSkin.shown(MusicPlayerSkin(rawValue: UserDefaults.standard.string(forKey: MusicPlayerSkin.key) ?? "") ?? .standard)
+        let skin = MusicPlayerSkin(rawValue: UserDefaults.standard.string(forKey: MusicPlayerSkin.key) ?? "") ?? .standard
         let styles = MusicPlayerSkin.offered.map { style in
             UIAction(title: style.name, state: style == skin ? .on : .off) { _ in
                 UserDefaults.standard.set(style.rawValue, forKey: MusicPlayerSkin.key)
@@ -272,7 +272,6 @@ private struct MusicTVContent: View {
         .transition(.opacity)
         .animation(.smooth(duration: 0.35), value: showing)
         .onChange(of: skin) { _, skin in MusicSkinAccess.shared.chose(skin) }
-        .modifier(MusicSkinRefusalToast())
     }
 
     private var standard: some View {

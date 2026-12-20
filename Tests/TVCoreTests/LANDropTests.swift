@@ -247,17 +247,17 @@ private func backupBody(servers: Int = 1) throws -> Data {
 
 @Test func backupTransferLinksStayOnTheLocalNetwork() throws {
     let link = try #require(BackupTransferLink(host: "192.168.1.5:51234", code: "012345"))
-    #expect(link.url.absoluteString == "yingxia://transfer?to=http://192.168.1.5:51234/012345")
+    #expect(link.url.absoluteString == "yingxiapersonal://transfer?to=http://192.168.1.5:51234/012345")
     #expect(BackupTransferLink(link.url) == link)
     #expect(link.upload.absoluteString == "http://192.168.1.5:51234/012345/backup" && link.host == "192.168.1.5")
-    #expect(BackupTransferLink(URL(string: "yingxia://transfer?to=http%3A%2F%2F10.0.0.2%3A80%2F999999")!)?.host == "10.0.0.2")
+    #expect(BackupTransferLink(URL(string: "yingxiapersonal://transfer?to=http%3A%2F%2F10.0.0.2%3A80%2F999999")!)?.host == "10.0.0.2")
     #expect(BackupTransferLink(host: "[fe80::1]:8080", code: "123456") != nil)
     for page in ["http://8.8.8.8:80/123456", "http://evil.example:80/123456", "https://192.168.1.5:80/123456", "http://192.168.1.5/123456",
                  "http://192.168.1.5:80/12345", "http://192.168.1.5:80/123456/backup", "http://192.168.1.5:80/123456?x=1",
                  "http://u@192.168.1.5:80/123456", "http://192.168.1:80/123456", "http://[2001:db8::1]:80/123456"] {
         #expect(BackupTransferLink(page: URL(string: page)!) == nil, "\(page)")
     }
-    #expect(BackupTransferLink(URL(string: "yingxia://import?to=http://192.168.1.5:80/123456")!) == nil)
+    #expect(BackupTransferLink(URL(string: "yingxiapersonal://import?to=http://192.168.1.5:80/123456")!) == nil)
     #expect(BackupTransferLink(URL(string: "other://transfer?to=http://192.168.1.5:80/123456")!) == nil)
     #expect(BackupTransferLink(host: "192.168.1.5:80/x?", code: "123456") == nil)
 }
@@ -272,12 +272,12 @@ private func backupBody(servers: Int = 1) throws -> Data {
     request.headers["host"] = "192.168.1.5:51234"
     var (response, event) = LANDrop.respond(to: request, code: code, status: .idle, purpose: .backup)
     #expect(response.status == 200 && event == nil)
-    #expect(page(response).contains("href=\"yingxia://transfer?to=http://192.168.1.5:51234/482913\""))
+    #expect(page(response).contains("href=\"yingxiapersonal://transfer?to=http://192.168.1.5:51234/482913\""))
     #expect(!page(response).contains("name=\"address\""))
     // A Host header that isn't a local address gets no link.
     request.headers["host"] = "evil.example"
     (response, _) = LANDrop.respond(to: request, code: code, status: .idle, purpose: .backup)
-    #expect(response.status == 200 && !page(response).contains("yingxia://"))
+    #expect(response.status == 200 && !page(response).contains("yingxiapersonal://"))
     (response, event) = LANDrop.respond(to: backup(body), code: code, status: .idle, purpose: .backup)
     #expect(response.status == 200)
     guard case .backup(let document, nil) = event else { Issue.record("no backup: \(String(describing: event))"); return }
@@ -299,7 +299,7 @@ private func backupBody(servers: Int = 1) throws -> Data {
     // After a send, the page says to finish on the screen.
     request.headers["host"] = "192.168.1.5:51234"
     (response, _) = LANDrop.respond(to: request, code: code, status: .waiting, purpose: .backup)
-    #expect(page(response).contains("Choose Merge or Replace") && !page(response).contains("yingxia://"))
+    #expect(page(response).contains("Choose Merge or Replace") && !page(response).contains("yingxiapersonal://"))
 }
 
 @Test func lanDropTakesALargeBodyOnlyForTheBackup() {

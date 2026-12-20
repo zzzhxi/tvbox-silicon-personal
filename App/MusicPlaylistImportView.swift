@@ -593,10 +593,10 @@ struct MusicImportSuggestion: View {
 }
 
 #if os(iOS) || os(macOS)
-/// `yingxia://music/import?text=<link or songs>`: opens Import Playlist with the text, from Shortcuts or another app.
+/// `yingxiapersonal://music/import?text=<link or songs>`: opens Import Playlist with the text, from Shortcuts or another app.
 @MainActor enum MusicImportLink {
     static func handle(_ url: URL, store: Store) -> Bool {
-        guard url.scheme == "yingxia", url.host == "music", url.path == "/import" else { return false }
+        guard url.scheme == "yingxiapersonal", url.host == "music", url.path == "/import" else { return false }
         guard !store.hiddenSections.contains(.music) else { return true }
         let text = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "text" || $0.name == "url" }?.value ?? ""
         Task {

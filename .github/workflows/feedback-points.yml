@@ -8,7 +8,7 @@ permissions:
   issues: write
 jobs:
   label:
-    if: github.event.issue.state_reason == 'completed' && contains(github.event.issue.labels.*.name, 'feedback')
+    if: github.repository == 'jo32/tvbox-silicon' && github.event.issue.state_reason == 'completed' && contains(github.event.issue.labels.*.name, 'feedback')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

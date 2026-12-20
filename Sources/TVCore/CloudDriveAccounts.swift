@@ -71,7 +71,7 @@ public struct CloudDriveAccounts: Codable, Sendable {
         #else
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         #endif
-        return base.appendingPathComponent("com.tvbox.yingxia/CloudDrive", isDirectory: true)
+        return base.appendingPathComponent("io.github.zzzhxi.yingxiapersonal/CloudDrive", isDirectory: true)
     }
     /// The plugin hosts read the accounts from a file, so they get a copy: in Caches (no backup takes it), readable only
     /// by the app, written from the Keychain on each launch. With nothing saved there is no file.
@@ -99,7 +99,7 @@ public struct CloudDriveAccounts: Codable, Sendable {
     private static var copyFile: URL {
         // Outside the app, a folder of this process's own: the app's copy is the app's.
         let folder = SecretStores.isApp
-            ? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("com.tvbox.yingxia/PluginAccounts")
+            ? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("io.github.zzzhxi.yingxiapersonal/PluginAccounts")
             : FileManager.default.temporaryDirectory.appendingPathComponent("yingxia-plugin-accounts-\(ProcessInfo.processInfo.processIdentifier)")
         return folder.appendingPathComponent("accounts.json")
     }

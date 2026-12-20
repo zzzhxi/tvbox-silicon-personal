@@ -5,7 +5,7 @@ public enum WidgetSection: String, Codable, CaseIterable, Sendable {
     case home, discover, live, music, manga, novels, search, downloads, favorites, history
 }
 
-/// What a widget opens in the app: `yingxia://widget/<action>?id=...&profile=...` (App/WidgetLinks.swift handles it).
+/// What a widget opens in the app: `yingxiapersonal://widget/<action>?id=...&profile=...` (App/WidgetLinks.swift handles it).
 /// A link that names a profile switches to it first.
 public enum WidgetLink: Hashable, Sendable {
     /// Resumes a title from the watch history (`PlaybackHistoryContext.id`).
@@ -31,7 +31,7 @@ public enum WidgetLink: Hashable, Sendable {
     /// Plays the liked songs from this one (`MusicTrack.id`).
     case song(id: String, profile: String?)
 
-    public static let scheme = "yingxia"
+    public static let scheme = "yingxiapersonal"
     public static let host = "widget"
 
     /// The profile the link belongs to, if any.

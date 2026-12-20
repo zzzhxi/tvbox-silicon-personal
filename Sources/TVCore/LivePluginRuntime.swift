@@ -766,7 +766,7 @@ final class LivePluginLoginJars: @unchecked Sendable {
 /// with `Host.session.getCookieHeader` or a `platform_cookie` request to the platform's own sites.
 public enum LivePluginAccounts {
     public static let changed = Notification.Name("LivePluginAccounts.changed")
-    static let service = "com.tvbox.yingxia.live-plugin-cookies"
+    static let service = "io.github.zzzhxi.yingxiapersonal.live-plugin-cookies"
     nonisolated(unsafe) private static var cache: [String: String] = [:]
     private static let lock = NSLock()
 
@@ -816,7 +816,7 @@ public enum LivePluginAccounts {
 /// Device-code sign-ins (`credentialKinds: oauth_device_code`): the access and refresh tokens the plugin handed
 /// over, in the Keychain, one item per plugin. They go back to that plugin only, in its calls' payloads.
 public enum LivePluginTokens {
-    static let service = "com.tvbox.yingxia.live-plugin-tokens"
+    static let service = "io.github.zzzhxi.yingxiapersonal.live-plugin-tokens"
     nonisolated(unsafe) private static var cache: [String: [String: JSONValue]?] = [:]
     private static let lock = NSLock()
 

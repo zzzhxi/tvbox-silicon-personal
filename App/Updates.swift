@@ -26,7 +26,7 @@ import TVCore
         /// The App Store updates its own builds.
         case none
     }
-    static var channel: Channel { Distribution.isTestFlight ? .testFlight : Distribution.isAppStore ? .none : .direct }
+    static var channel: Channel { .none }
 
     /// The version this build carries, e.g. "1.0.1".
     let current: String
@@ -71,7 +71,7 @@ import TVCore
     /// The window presenting the sheet or message: the one active when it came, until it's dismissed.
     var presenter: UUID?
     /// Installs Mac updates in place and relaunches; nil where Get the Update opens the download instead.
-    let installer = MacUpdater.make()
+    let installer: MacUpdater? = nil
     #endif
     private(set) var checking = false
     private(set) var lastChecked: Date?

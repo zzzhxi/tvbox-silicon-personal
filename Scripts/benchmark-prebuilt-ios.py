@@ -3,7 +3,7 @@
 
 1. prepare <source-request.json>: generate Mac lazy conversion artifacts in a fresh work dir.
 2. No arguments: build the dedicated app with the original plugin and converted artifacts.
-3. Install/launch com.tvbox.yingxia.PrebuiltBenchmark via simctl; pass -prebuilt for seeding.
+3. Install/launch io.github.zzzhxi.yingxiapersonal.PrebuiltBenchmark via simctl; pass -prebuilt for seeding.
 4. collect <unique-run-name> <simulator-udid>: save response, timing, logs and RSS samples.
 Uninstall only this dedicated benchmark app before each measured cold launch. Both modes
 bundle the same original plugin, excluding download time. Prebuilt is a traced home subset,
@@ -15,7 +15,7 @@ def collect(mode, device):
     work = pathlib.Path(__file__).resolve().parent.parent / "build/prebuilt-benchmark"
     dest = work / mode
     dest.mkdir(parents=True, exist_ok=False)
-    bundle = "com.tvbox.yingxia.PrebuiltBenchmark"
+    bundle = "io.github.zzzhxi.yingxiapersonal.PrebuiltBenchmark"
     container = pathlib.Path(subprocess.check_output(["xcrun", "simctl", "get_app_container", device, bundle, "data"], text=True).strip())
     cache = container / "Library/Caches"
     samples = []
@@ -101,7 +101,7 @@ static void runJVM(void) {
 
 ''' + source[b:]
 (WORK/'Benchmark.m').write_text(source)
-info=dict(CFBundleIdentifier='com.tvbox.yingxia.PrebuiltBenchmark',CFBundleExecutable='PrebuiltBenchmark',CFBundleName='Prebuilt Benchmark',CFBundleVersion='1',CFBundleShortVersionString='1.0',CFBundlePackageType='APPL',MinimumOSVersion='17.0',UIDeviceFamily=[1],UILaunchScreen={},NSAppTransportSecurity={'NSAllowsArbitraryLoads':True},UIApplicationSceneManifest={'UIApplicationSupportsMultipleScenes':False,'UISceneConfigurations':{'UIWindowSceneSessionRoleApplication':[{'UISceneConfigurationName':'Runtime','UISceneDelegateClassName':'SpikeSceneDelegate'}]}})
+info=dict(CFBundleIdentifier='io.github.zzzhxi.yingxiapersonal.PrebuiltBenchmark',CFBundleExecutable='PrebuiltBenchmark',CFBundleName='Prebuilt Benchmark',CFBundleVersion='1',CFBundleShortVersionString='1.0',CFBundlePackageType='APPL',MinimumOSVersion='17.0',UIDeviceFamily=[1],UILaunchScreen={},NSAppTransportSecurity={'NSAllowsArbitraryLoads':True},UIApplicationSceneManifest={'UIApplicationSupportsMultipleScenes':False,'UISceneConfigurations':{'UIWindowSceneSessionRoleApplication':[{'UISceneConfigurationName':'Runtime','UISceneDelegateClassName':'SpikeSceneDelegate'}]}})
 (APP/'Info.plist').write_bytes(plistlib.dumps(info))
 sdk=subprocess.check_output(['xcrun','--sdk','iphonesimulator','--show-sdk-path'],text=True).strip()
 subprocess.run(['clang++','-target','arm64-apple-ios17.0-simulator','-isysroot',sdk,'-fobjc-arc','-I',str(OUT/'include'),str(WORK/'Benchmark.m'),str(ROOT/'Runtime/AppleRuntime/Native/AppleRuntime.m'),'-Wl,-force_load,'+str(OUT/'lib/libTVAppleRuntime.a'),'-Wl,-export_dynamic','-lz','-liconv','-framework','UIKit','-framework','Foundation','-framework','Security','-framework','CoreGraphics','-o',str(APP/'PrebuiltBenchmark')],check=True)

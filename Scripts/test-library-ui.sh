@@ -9,8 +9,8 @@ OUT=build/LibraryUI
 mkdir -p "$OUT"
 # A simulator can reuse a stale XCTest runner after an incremental rebuild.
 # Its own bundle contains no app history or subscription data.
-xcrun simctl terminate "$SIMULATOR_ID" com.tvbox.yingxia.qa.library-tests.xctrunner 2>/dev/null || true
-xcrun simctl uninstall "$SIMULATOR_ID" com.tvbox.yingxia.qa.library-tests.xctrunner 2>/dev/null || true
+xcrun simctl terminate "$SIMULATOR_ID" io.github.zzzhxi.yingxiapersonal.qa.library-tests.xctrunner 2>/dev/null || true
+xcrun simctl uninstall "$SIMULATOR_ID" io.github.zzzhxi.yingxiapersonal.qa.library-tests.xctrunner 2>/dev/null || true
 if lsof -tiTCP:8776 -sTCP:LISTEN >/dev/null; then
   echo 'Port 8776 is occupied; stop the previous QA server first.' >&2
   exit 1
@@ -53,7 +53,7 @@ targets:
       SWIFT_VERSION: '6.0'
       # Match the production app's SwiftUI actor-check setting (project.yml).
       OTHER_SWIFT_FLAGS: $(inherited) -Xfrontend -disable-dynamic-actor-isolation
-      PRODUCT_BUNDLE_IDENTIFIER: com.tvbox.yingxia.qa.library
+      PRODUCT_BUNDLE_IDENTIFIER: io.github.zzzhxi.yingxiapersonal.qa.library
       TARGETED_DEVICE_FAMILY: '1,2'
       ENABLE_DEBUG_DYLIB: NO
       ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -75,7 +75,7 @@ targets:
       - target: LibraryUI
     settings:
       SWIFT_VERSION: '6.0'
-      PRODUCT_BUNDLE_IDENTIFIER: com.tvbox.yingxia.qa.library-tests
+      PRODUCT_BUNDLE_IDENTIFIER: io.github.zzzhxi.yingxiapersonal.qa.library-tests
       GENERATE_INFOPLIST_FILE: YES
 schemes:
   LibraryAcceptance:

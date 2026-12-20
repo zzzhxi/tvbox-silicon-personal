@@ -24,7 +24,7 @@ enum FollowNotifications {
     private static let checkInterval: TimeInterval = 6 * 3600
 
     #if os(iOS)
-    private static var taskIdentifier: String { "\(Bundle.main.bundleIdentifier ?? "com.tvbox.yingxia").followrefresh" }
+    private static var taskIdentifier: String { "\(Bundle.main.bundleIdentifier ?? "io.github.zzzhxi.yingxiapersonal").followrefresh" }
     #endif
 
     // MARK: Checking

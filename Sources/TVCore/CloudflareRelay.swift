@@ -52,7 +52,7 @@ public actor CloudflareRelay {
         return installed
     }
 
-    private let queue = DispatchQueue(label: "com.tvbox.yingxia.cloudflare-relay")
+    private let queue = DispatchQueue(label: "io.github.zzzhxi.yingxiapersonal.cloudflare-relay")
     private let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     private var listener: NWListener?
     private var starting: Task<UInt16?, Never>?
@@ -77,7 +77,7 @@ public actor CloudflareRelay {
     init(file: URL = CloudflareRelay.defaultFile) { self.file = file }
 
     static let defaultFile: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("com.tvbox.yingxia/cloudflare-clearances.json")
+        .appendingPathComponent("io.github.zzzhxi.yingxiapersonal/cloudflare-clearances.json")
 
     /// `{port, token}` for the Python host, or null where nothing can earn a clearance (Apple TV, or no solver yet).
     public func settings() async -> JSONValue {

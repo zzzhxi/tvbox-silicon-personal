@@ -56,17 +56,17 @@ private func item(_ id: String, progress: Double? = nil) -> WidgetItem {
         .song(id: "netease:123", profile: "kids"),
     ] + WidgetSection.allCases.map(WidgetLink.section)
     for link in links {
-        #expect(link.url.scheme == "yingxia")
+        #expect(link.url.scheme == "yingxiapersonal")
         #expect(WidgetLink(url: link.url) == link, "\(link.url)")
     }
 }
 
 @Test func widgetLinksRejectOtherURLs() {
-    for text in ["yingxia://open?section=music", "https://widget/watch?id=a", "yingxia://widget/unknown", "yingxia://widget/watch",
-                 "yingxia://widget/show?id=abc", "yingxia://widget/section?name=settings", "tvbox://widget/calendar"] {
+    for text in ["yingxiapersonal://open?section=music", "https://widget/watch?id=a", "yingxiapersonal://widget/unknown", "yingxiapersonal://widget/watch",
+                 "yingxiapersonal://widget/show?id=abc", "yingxiapersonal://widget/section?name=settings", "tvbox://widget/calendar"] {
         #expect(WidgetLink(url: URL(string: text)!) == nil, "\(text)")
     }
-    #expect(WidgetLink(url: URL(string: "yingxia://widget/watch?id=a&profile=")!) == .watch(id: "a", profile: nil))
+    #expect(WidgetLink(url: URL(string: "yingxiapersonal://widget/watch?id=a&profile=")!) == .watch(id: "a", profile: nil))
 }
 
 @Test func reloadThrottleCoalescesAndSpacesReloads() {

@@ -453,7 +453,7 @@ struct StorageCleanupView: View {
     nonisolated private static func item(of path: String, bundleID: String) -> StorageCleanupItem? {
         if path.contains("/Library/Caches/BufferAhead/") { return .bufferAhead }
         if path.contains("/tmp/"), LocalCacheFiles.clears(path) { return .rescueCopies }
-        if path.contains("/com.tvbox.yingxia/MangaImages/") { return .comicPages }
+        if path.contains("/io.github.zzzhxi.yingxiapersonal/MangaImages/") { return .comicPages }
         if !bundleID.isEmpty, let range = path.range(of: "/Library/Caches/" + bundleID + "/") {
             let inside = path[range.upperBound...]
             if inside.hasPrefix("Cache.db") || inside.hasPrefix("fsCachedData/") { return .urlCache }

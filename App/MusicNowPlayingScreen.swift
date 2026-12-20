@@ -58,7 +58,6 @@ struct MusicNowPlayingScreen: View {
             }
         }
         .onChange(of: skin) { _, skin in MusicSkinAccess.shared.chose(skin) }
-        .modifier(MusicSkinRefusalToast())
         // Add to Playlist › New Playlist… asks for its name here, over the root's (#3551).
         .musicPlaylistPrompts().modifier(MusicPlaylistToastHost(bottomPadding: 140))
         .musicInstrumentalChoices()

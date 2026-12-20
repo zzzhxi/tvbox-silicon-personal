@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Yingxia</string>
+	<string>Yingxia Personal</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIcons</key>
@@ -57,10 +57,10 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.tvbox.yingxia.handoff</string>
+			<string>io.github.zzzhxi.yingxiapersonal.handoff</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>yingxia</string>
+				<string>yingxiapersonal</string>
 			</array>
 		</dict>
 	</array>
@@ -88,7 +88,7 @@
 	<key>YingxiaAccountsServer</key>
 	<string>$(ACCOUNTS_SERVER)</string>
 	<key>YingxiaAppGroup</key>
-	<string>group.com.jo32.yingxia.tv</string>
+	<string>group.io.github.zzzhxi.yingxiapersonal.tv</string>
 	<key>YingxiaAppleSignIn</key>
 	<string>$(APPLE_SIGN_IN)</string>
 	<key>YingxiaTraktClientID</key>

@@ -2140,7 +2140,7 @@ extension View {
     static func begin() {
         guard task == nil, submitted.map({ Date().timeIntervalSince($0) > 10 }) ?? true,
               UIApplication.shared.applicationState == .active, let name = current() else { return }
-        let identifier = "\(Bundle.main.bundleIdentifier ?? "com.tvbox.yingxia").downloads.\(UUID().uuidString)"
+        let identifier = "\(Bundle.main.bundleIdentifier ?? "io.github.zzzhxi.yingxiapersonal").downloads.\(UUID().uuidString)"
         // Each request has its own identifier, registered just before it is submitted (allowed for this kind of task).
         let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { task in
             MainActor.assumeIsolated { run(task) }

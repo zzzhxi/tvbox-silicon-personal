@@ -368,7 +368,7 @@ private final class OverlayPainter: @unchecked Sendable {
     let engine = DanmakuEngine()
     /// The layer's renderer, which takes frames from any thread.
     private let renderer: AVSampleBufferVideoRenderer
-    private let queue = DispatchQueue(label: "com.tvbox.yingxia.pip-overlays", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "io.github.zzzhxi.yingxiapersonal.pip-overlays", qos: .userInitiated)
     private let lock = NSLock()
     // Under `lock`.
     private var output: AVPlayerItemVideoOutput?

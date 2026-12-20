@@ -2,10 +2,10 @@ import Foundation
 
 /// The app's own deep links (#6550, #3142), for other apps, Shortcuts and the web:
 ///
-/// - `yingxia://search?q=<text>`: Global Search for the text.
-/// - `yingxia://source/<key>`: a source's page, by its key in the subscription (or its name).
-/// - `yingxia://play?url=<http(s) address>`: plays the address, as Settings › Play a URL does.
-/// - `yingxia://continue`: carries on with the latest title in Playback History.
+/// - `yingxiapersonal://search?q=<text>`: Global Search for the text.
+/// - `yingxiapersonal://source/<key>`: a source's page, by its key in the subscription (or its name).
+/// - `yingxiapersonal://play?url=<http(s) address>`: plays the address, as Settings › Play a URL does.
+/// - `yingxiapersonal://continue`: carries on with the latest title in Playback History.
 ///
 /// Every part is checked here, so a link from anywhere can't reach more than these: text is trimmed and capped, a
 /// play link must be http or https with a host (never a file or another scheme). Anything else is nil and is left
@@ -16,7 +16,7 @@ public enum AppLink: Equatable, Sendable {
     case play(URL)
     case continueWatching
 
-    public static let scheme = "yingxia"
+    public static let scheme = "yingxiapersonal"
     /// Longer than any title or key a person types; past it the link is refused rather than cut.
     static let maxText = 200
     static let maxAddress = 4096
@@ -49,7 +49,7 @@ public enum AppLink: Equatable, Sendable {
         }
     }
 
-    /// The link for this action, `yingxia://…` with its parts escaped.
+    /// The link for this action, `yingxiapersonal://…` with its parts escaped.
     public var url: URL {
         var components = URLComponents()
         components.scheme = Self.scheme

@@ -160,7 +160,7 @@ public final class FeedLibrary: @unchecked Sendable {
     /// Where the RSS section keeps its files, as the Novels section keeps its own. QA runs with `-qaIsolatedData`
     /// keep feeds of their own beside it, so a test never reads or changes the viewer's.
     public static var defaultRoot: URL {
-        let folder = UserDefaults.standard.bool(forKey: "qaIsolatedData") ? "com.tvbox.yingxia/Feeds-QA" : "com.tvbox.yingxia/Feeds"
+        let folder = UserDefaults.standard.bool(forKey: "qaIsolatedData") ? "io.github.zzzhxi.yingxiapersonal/Feeds-QA" : "io.github.zzzhxi.yingxiapersonal/Feeds"
         #if os(tvOS)
         // tvOS apps have no persistent Application Support; Caches is what they keep.
         return URL.cachesDirectory.appending(path: folder, directoryHint: .isDirectory)

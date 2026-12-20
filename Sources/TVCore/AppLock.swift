@@ -145,7 +145,7 @@ public protocol AppPasscodeStore: Sendable {
 /// The Keychain, on this device only: never synced, and never restored from a backup onto another device.
 public struct KeychainAppPasscodeStore: AppPasscodeStore {
     let service: String
-    public init(service: String = "com.jo32.yingxia.app-lock") { self.service = service }
+    public init(service: String = "io.github.zzzhxi.yingxiapersonal.app-lock") { self.service = service }
 
     public func load() -> AppPasscodeLoad {
         var query = base

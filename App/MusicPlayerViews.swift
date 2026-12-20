@@ -1066,10 +1066,10 @@ struct MusicSettingsView: View {
                 .glassRow()
             }
             // How Now Playing looks; also in the player's transport bar.
-            TVSettingsSection(footer: AccountStore.shared.isPro ? nil : MusicSkinAccess.shared.note) {
-                TVSettingsAction(title: L10n.text("Player Style"), value: MusicPlayerSkin.shown(skin).name) {
+            TVSettingsSection {
+                TVSettingsAction(title: L10n.text("Player Style"), value: skin.name) {
                     let choices = MusicPlayerSkin.offered
-                    skin = choices[((choices.firstIndex(of: MusicPlayerSkin.shown(skin)) ?? 0) + 1) % choices.count]
+                    skin = choices[((choices.firstIndex(of: skin) ?? 0) + 1) % choices.count]
                 }
             }
             // What Left and Right do in Now Playing (#4397).

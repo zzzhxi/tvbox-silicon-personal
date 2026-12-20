@@ -194,7 +194,7 @@ public enum SubtitleTranslationEngine: String, CaseIterable, Sendable {
 /// 40,000) are no longer decoded into memory for the first lookup and written back whole after each batch. Lines looked
 /// up or added this session stay in a small table in memory, so the player's lookups while it draws rarely reach the file.
 public final class SubtitleTranslationMemory: @unchecked Sendable {
-    public static let shared = SubtitleTranslationMemory(directory: URL.cachesDirectory.appending(path: "com.tvbox.yingxia/subtitle-translations"))
+    public static let shared = SubtitleTranslationMemory(directory: URL.cachesDirectory.appending(path: "io.github.zzzhxi.yingxiapersonal/subtitle-translations"))
     /// Lines kept per language; past it the least recently used go, a fifth of them at a time.
     static let most = 40_000
     /// Lines (and misses) held in memory per language; past it they are dropped and read from the file again.

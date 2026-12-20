@@ -22,7 +22,7 @@ public struct BilibiliAccount: Codable, Equatable, Sendable {
     public init() {}
     public var signedIn: Bool { cookie.contains("SESSDATA=") }
 
-    /// In the Keychain (#3782). It used to be a plain `com.tvbox.yingxia/Bilibili/account.json` (Caches and user
+    /// In the Keychain (#3782). It used to be a plain `io.github.zzzhxi.yingxiapersonal/Bilibili/account.json` (Caches and user
     /// defaults on tvOS); the first read moves it in and deletes it.
     static let vault = SecretVault.signIn("bilibili-account", folder: "Bilibili", defaultsKey: "bilibiliAccount")
 

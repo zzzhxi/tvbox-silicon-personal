@@ -18,7 +18,7 @@ public struct SourceAccount: Codable, Equatable, Sendable {
     /// Keychain item is named after the folder too, so both spellings of an id find the same sign-in.
     static func folderName(_ id: String) -> String { id.prefix(1).uppercased() + id.dropFirst() }
 
-    /// Each account's sign-in is in the Keychain (#3782). It used to be a plain `com.tvbox.yingxia/<Id>/account.json`
+    /// Each account's sign-in is in the Keychain (#3782). It used to be a plain `io.github.zzzhxi.yingxiapersonal/<Id>/account.json`
     /// (Caches and user defaults `<id>Account` on tvOS); the first read moves it in and deletes it.
     static func vault(_ id: String) -> SecretVault {
         // These two shared their folder (and so their file) with the app's own sign-ins; they still do.
@@ -50,7 +50,7 @@ public struct SourceAccount: Codable, Equatable, Sendable {
         vault(id).remove()
     }
 
-    /// The ids of accounts still saved the old way, for the move at launch: one per `com.tvbox.yingxia/<Id>/account.json`,
+    /// The ids of accounts still saved the old way, for the move at launch: one per `io.github.zzzhxi.yingxiapersonal/<Id>/account.json`,
     /// and on tvOS per user defaults `<id>Account` (Bilibili's and Douyin's are their own, not a source's).
     static func legacyIDs(root: URL = SecretVault.legacySignInRoot, defaults: UserDefaults? = nil) -> [String] {
         let folders = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []

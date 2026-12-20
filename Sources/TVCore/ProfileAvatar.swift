@@ -7,9 +7,9 @@ public enum ProfileAvatar {
     static var root: URL {
         #if os(tvOS)
         // tvOS apps have no persistent Application Support; Caches is what they keep.
-        URL.cachesDirectory.appending(path: "com.tvbox.yingxia/Avatars", directoryHint: .isDirectory)
+        URL.cachesDirectory.appending(path: "io.github.zzzhxi.yingxiapersonal/Avatars", directoryHint: .isDirectory)
         #else
-        URL.applicationSupportDirectory.appending(path: "com.tvbox.yingxia/Avatars", directoryHint: .isDirectory)
+        URL.applicationSupportDirectory.appending(path: "io.github.zzzhxi.yingxiapersonal/Avatars", directoryHint: .isDirectory)
         #endif
     }
     /// Posted after a picture is saved or removed, so every place that draws it loads it again.

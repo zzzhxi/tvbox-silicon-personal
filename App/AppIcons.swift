@@ -131,7 +131,7 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
     private static let customValue = "Custom"
     /// The viewer's picture, as a 1024 px square.
     private static var customFile: URL {
-        URL.applicationSupportDirectory.appending(path: "com.tvbox.yingxia/AppIcon/custom.png")
+        URL.applicationSupportDirectory.appending(path: "io.github.zzzhxi.yingxiapersonal/AppIcon/custom.png")
     }
 
     /// A picture of the viewer's own. It stays until removed, also while another icon is in use, so going back to it

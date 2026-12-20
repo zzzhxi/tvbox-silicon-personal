@@ -38,7 +38,7 @@ public struct Profile: Codable, Hashable, Identifiable, Sendable {
     @ObservationIgnored private let suitePrefix: String
     @ObservationIgnored private var suites: [String: UserDefaults] = [:]
 
-    public init(defaults: UserDefaults = .standard, root: URL? = nil, suitePrefix: String = "com.tvbox.yingxia.profile.") {
+    public init(defaults: UserDefaults = .standard, root: URL? = nil, suitePrefix: String = "io.github.zzzhxi.yingxiapersonal.profile.") {
         self.defaults = defaults; self.suitePrefix = suitePrefix
         #if os(tvOS)
         self.root = root ?? URL.cachesDirectory.appending(path: "Profiles", directoryHint: .isDirectory)

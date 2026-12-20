@@ -1,3 +1,16 @@
+# Yingxia Personal（映匣自用版）
+
+基于 [jo32/tvbox-silicon](https://github.com/jo32/tvbox-silicon) 的非官方独立分支。上游基线：`9f6f91f14eafc5600e1461c7affdd3a1845725e8`。
+
+- **音乐设置 → 播放器样式**：玻璃和录音室是本分支内置的原生样式，无需登录，也不计试用次数。官方账号的 Pro 状态、签名权益验证和官方版不变。
+- 本分支使用独立的应用标识和本地存储命名空间，不从官方版导入旧偏好。内置官方自动更新已关闭。请从本仓库的 Actions 下载自用构建，不要用下方上游链接当作本版下载。
+- Actions 的 macOS 包仅供 Apple Silicon 测试，未做 Developer ID 公证。iPhone/iPad 产物是**未签名 IPA**，不能直接安装，需使用自己的 Apple 配置签名。未打包 Windows 或 Apple TV 产物。构建不包含上游私有脚本密钥，也未启用可选的 AetherEngine。
+- 保留 [GPL-3.0-only](LICENSE)、上游著作权声明和[第三方许可](Docs/THIRD_PARTY_NOTICES.md)。构建压缩包中的 `SOURCE.txt` 指向对应源码提交。
+
+---
+
+下方保留上游说明与致谢。
+
 <p align="center">
   <a href="https://yingxia.getmegaportal.com"><img src="website/public/assets/icon-rounded-192.png" width="128" height="128" alt="Yingxia app icon"></a>
 </p>

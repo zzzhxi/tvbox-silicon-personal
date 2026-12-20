@@ -137,9 +137,9 @@ public final class LXSourceLibrary: @unchecked Sendable {
     static var defaultFolder: URL {
         #if os(tvOS)
         // tvOS only permits Caches; a cleared script is fetched again from where it came from.
-        URL.cachesDirectory.appending(path: "com.tvbox.yingxia/LXSources", directoryHint: .isDirectory)
+        URL.cachesDirectory.appending(path: "io.github.zzzhxi.yingxiapersonal/LXSources", directoryHint: .isDirectory)
         #else
-        URL.applicationSupportDirectory.appending(path: "com.tvbox.yingxia/LXSources", directoryHint: .isDirectory)
+        URL.applicationSupportDirectory.appending(path: "io.github.zzzhxi.yingxiapersonal/LXSources", directoryHint: .isDirectory)
         #endif
     }
     static let defaultsKey = "musicLXSources"

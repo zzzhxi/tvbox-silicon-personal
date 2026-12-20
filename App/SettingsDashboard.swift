@@ -228,9 +228,9 @@ struct StorageUsage: Sendable, Equatable {
         // Cache is exactly what Clear Local Cache removes (#6426), the comic page cache included (#4985), so clearing
         // empties it. Counting all of Caches and tmp, the slice stayed as large after clearing.
         if LocalCacheFiles.clears(path) { return .cache }
-        if ["/com.tvbox.yingxia/Manga", "/com.tvbox.yingxia/Novel"].contains(where: path.contains) { return .reading }
-        if ["/com.tvbox.yingxia/Embedded", "/com.tvbox.yingxia/JarHost", "/com.tvbox.yingxia/PluginDownloads",
-            "/com.tvbox.yingxia/LXSources", "/com.tvbox.yingxia/MusicExtensions"].contains(where: path.contains) { return .plugins }
+        if ["/io.github.zzzhxi.yingxiapersonal/Manga", "/io.github.zzzhxi.yingxiapersonal/Novel"].contains(where: path.contains) { return .reading }
+        if ["/io.github.zzzhxi.yingxiapersonal/Embedded", "/io.github.zzzhxi.yingxiapersonal/JarHost", "/io.github.zzzhxi.yingxiapersonal/PluginDownloads",
+            "/io.github.zzzhxi.yingxiapersonal/LXSources", "/io.github.zzzhxi.yingxiapersonal/MusicExtensions"].contains(where: path.contains) { return .plugins }
         // The rest of Caches and tmp: Clear Local Cache never touches it (`LocalCacheFiles`).
         return .other
     }

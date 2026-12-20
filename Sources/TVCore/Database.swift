@@ -137,11 +137,11 @@ public final class Database: @unchecked Sendable {
     private let queue: DispatchQueue
     private let connection: Connection
 
-    /// `<Application Support or Caches>/com.tvbox.yingxia/Databases/<name>.sqlite`.
+    /// `<Application Support or Caches>/io.github.zzzhxi.yingxiapersonal/Databases/<name>.sqlite`.
     public static func url(name: String, location: Location) -> URL {
         let directory: FileManager.SearchPathDirectory = location == .support ? .applicationSupportDirectory : .cachesDirectory
         return FileManager.default.urls(for: directory, in: .userDomainMask)[0]
-            .appendingPathComponent("com.tvbox.yingxia/Databases", isDirectory: true).appendingPathComponent(name + ".sqlite")
+            .appendingPathComponent("io.github.zzzhxi.yingxiapersonal/Databases", isDirectory: true).appendingPathComponent(name + ".sqlite")
     }
 
     public convenience init(name: String, location: Location, migrations: [Migration]) throws {

@@ -31,15 +31,15 @@ private let quark = TransferSignIn(id: "drive.quark", name: "Quark", value: .obj
 
 @Test func theKeyRidesInTheLinksFragmentOnly() throws {
     let url = link.url.absoluteString
-    #expect(url.hasPrefix("yingxia://transfer?to=http://192.168.1.5:51234/482913#key="))
+    #expect(url.hasPrefix("yingxiapersonal://transfer?to=http://192.168.1.5:51234/482913#key="))
     let read = try #require(BackupTransferLink(link.url))
     #expect(read == link && read.key == key)
     // The key never reaches the page the backup is posted to.
     #expect(read.upload.absoluteString == "http://192.168.1.5:51234/482913/backup")
     // An older screen's code has no key: it still works, without sign-ins.
-    let old = try #require(BackupTransferLink(URL(string: "yingxia://transfer?to=http://192.168.1.5:51234/482913")!))
+    let old = try #require(BackupTransferLink(URL(string: "yingxiapersonal://transfer?to=http://192.168.1.5:51234/482913")!))
     #expect(old.key == nil && !old.url.absoluteString.contains("#"))
-    let short = try #require(BackupTransferLink(URL(string: "yingxia://transfer?to=http://192.168.1.5:51234/482913#key=AAAA")!))
+    let short = try #require(BackupTransferLink(URL(string: "yingxiapersonal://transfer?to=http://192.168.1.5:51234/482913#key=AAAA")!))
     #expect(short.key == nil)
     // So does a link with no key: the backup goes alone.
     let document = BackupDocument(device: "Phone", appVersion: "1")

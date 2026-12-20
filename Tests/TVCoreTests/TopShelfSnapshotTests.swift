@@ -6,16 +6,16 @@ import Testing
 struct TopShelfSnapshotTests {
     @Test func linksRoundTripInTheWidgetsForm() throws {
         let watch = TopShelfLink.watch(id: "https://a.example/sub.json|site|42", profile: "kids")
-        #expect(watch.url.absoluteString.hasPrefix("yingxia://widget/watch?id="))
+        #expect(watch.url.absoluteString.hasPrefix("yingxiapersonal://widget/watch?id="))
         #expect(TopShelfLink(url: watch.url) == watch)
         // A subscription address with a query, and a name with spaces and CJK, come back as they went.
         let favorite = TopShelfLink.favorite(id: "video|https://a.example/s.json?a=1&b=2#x|site|影 片+1", profile: nil)
         #expect(TopShelfLink(url: favorite.url) == favorite)
         #expect(favorite.profile == nil)
         // Other links of the app's scheme, and links missing an id, are not the Top Shelf's.
-        #expect(TopShelfLink(url: try #require(URL(string: "yingxia://import?url=https://a.example"))) == nil)
-        #expect(TopShelfLink(url: try #require(URL(string: "yingxia://widget/watch?profile=main"))) == nil)
-        #expect(TopShelfLink(url: try #require(URL(string: "yingxia://widget/channel?id=1"))) == nil)
+        #expect(TopShelfLink(url: try #require(URL(string: "yingxiapersonal://import?url=https://a.example"))) == nil)
+        #expect(TopShelfLink(url: try #require(URL(string: "yingxiapersonal://widget/watch?profile=main"))) == nil)
+        #expect(TopShelfLink(url: try #require(URL(string: "yingxiapersonal://widget/channel?id=1"))) == nil)
     }
 
     @Test func snapshotRoundTripsAndDropsEmptyRows() throws {

@@ -315,9 +315,9 @@ public actor EmbeddedJarHost {
     /// The Mac's sandboxed plugin process is granted this folder (see `PluginProcess.start`).
     static let storageRoot: URL = {
         let manager = FileManager.default
-        let cached = manager.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("com.tvbox.yingxia/EmbeddedPlugins", isDirectory: true)
+        let cached = manager.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("io.github.zzzhxi.yingxiapersonal/EmbeddedPlugins", isDirectory: true)
         #if os(iOS) || os(macOS)
-        var root = manager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("com.tvbox.yingxia/EmbeddedPlugins", isDirectory: true)
+        var root = manager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("io.github.zzzhxi.yingxiapersonal/EmbeddedPlugins", isDirectory: true)
         if !manager.fileExists(atPath: root.path) {
             try? manager.createDirectory(at: root.deletingLastPathComponent(), withIntermediateDirectories: true)
             if manager.fileExists(atPath: cached.path) { try? manager.moveItem(at: cached, to: root) }

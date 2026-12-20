@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Yingxia</string>
+	<string>Yingxia Personal</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -32,6 +32,6 @@
 		<string>arm64</string>
 	</array>
 	<key>YingxiaAppGroup</key>
-	<string>group.com.jo32.yingxia.tv</string>
+	<string>group.io.github.zzzhxi.yingxiapersonal.tv</string>
 </dict>
 </plist>

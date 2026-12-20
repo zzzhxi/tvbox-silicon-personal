@@ -203,7 +203,7 @@ class AppleSimulatorSession(JarSession):
     def __init__(self, site, jar, base=None):
         import hashlib
         self.site = site
-        self.container = subprocess.check_output(['xcrun', 'simctl', 'get_app_container', args.apple_simulator, 'com.tvbox.yingxia.SourceSweep', 'data'], text=True).strip() + '/Library/Caches'
+        self.container = subprocess.check_output(['xcrun', 'simctl', 'get_app_container', args.apple_simulator, 'io.github.zzzhxi.yingxiapersonal.SourceSweep', 'data'], text=True).strip() + '/Library/Caches'
         self.sweep = self.container + '/sweep'
         self.log_path = self.sweep + '/stdout.log'
         self.offset = os.path.getsize(self.log_path) if os.path.exists(self.log_path) else 0
@@ -211,7 +211,7 @@ class AppleSimulatorSession(JarSession):
         if runtime(site) == 'python':
             self.python(site, base)
             return
-        root = self.container + '/com.tvbox.yingxia/EmbeddedPlugins'
+        root = self.container + '/io.github.zzzhxi.yingxiapersonal/EmbeddedPlugins'
         data = open(jar, 'rb').read()
         digest = hashlib.sha256(data).hexdigest()
         os.makedirs(root + '/Jars', exist_ok=True)
@@ -237,7 +237,7 @@ class AppleSimulatorSession(JarSession):
         except Exception as error:
             raise Failure('script download failed: %s' % error)
         digest = hashlib.sha256(data).hexdigest()
-        root = self.container + '/com.tvbox.yingxia/EmbeddedPython'
+        root = self.container + '/io.github.zzzhxi.yingxiapersonal/EmbeddedPython'
         script = root + '/Scripts/' + digest + '.py'
         os.makedirs(root + '/Scripts', exist_ok=True)
         if not os.path.exists(script):

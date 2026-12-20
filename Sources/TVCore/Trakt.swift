@@ -89,7 +89,7 @@ public protocol TraktTokenStore: Sendable {
 /// The Keychain, on this device only: never synced, and never restored from a backup onto another device.
 public struct KeychainTraktTokenStore: TraktTokenStore {
     let service: String
-    public init(service: String = "com.jo32.yingxia.trakt") { self.service = service }
+    public init(service: String = "io.github.zzzhxi.yingxiapersonal.trakt") { self.service = service }
 
     public func load() -> TraktTokens? {
         var query = base

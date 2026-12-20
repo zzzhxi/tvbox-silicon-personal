@@ -237,7 +237,7 @@ public actor WebDAVBackupClient {
 /// The WebDAV password in the Keychain: this device only, never synced or backed up.
 public struct BackupPasswordStore: Sendable {
     let service: String
-    public init(service: String = "com.jo32.yingxia.backup") { self.service = service }
+    public init(service: String = "io.github.zzzhxi.yingxiapersonal.backup") { self.service = service }
 
     public var password: String? {
         var query = base

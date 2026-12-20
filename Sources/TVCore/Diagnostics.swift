@@ -48,7 +48,7 @@ public final class Diagnostics: @unchecked Sendable {
         let location: FileManager.SearchPathDirectory = .applicationSupportDirectory
         #endif
         self.directory = directory ?? FileManager.default.urls(for: location, in: .userDomainMask)[0]
-            .appendingPathComponent("com.tvbox.yingxia/Logs", isDirectory: true)
+            .appendingPathComponent("io.github.zzzhxi.yingxiapersonal/Logs", isDirectory: true)
         self.capacity = max(1, capacity)
         self.fileLimit = max(16_384, fileLimit)
         self.fileCount = max(1, fileCount)

@@ -35,112 +35,27 @@ enum MusicPlayerSkin: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// Glass and Studio are Pro's (MusicSkinAccess); Standard and Turntable are free for everyone.
-    var proOnly: Bool { self == .glass || self == .studio }
-
-    /// The styles offered: all of them where Pro can be had; the free ones alone in App Store builds, which have no Pro
-    /// (as the Pro app icons).
-    @MainActor static var offered: [MusicPlayerSkin] {
-        guard AccountStore.shared.proAvailable else { return allCases.filter { !$0.proOnly } }
-        return allCases
-    }
-
-    /// The style shown for a saved choice: one not offered shows as Standard.
-    @MainActor static func shown(_ saved: MusicPlayerSkin) -> MusicPlayerSkin { offered.contains(saved) ? saved : .standard }
+    /// The independent Personal edition ships all of its native player styles locally.
+    static var offered: [MusicPlayerSkin] { allCases }
 }
 
-/// Glass and Studio are for Pro members. Anyone else gets three free tries of each: each time Now Playing opens in
-/// one of them uses one of its tries (switching back to a style already shown in this opening doesn't use another).
-/// After that, Now Playing shows Standard, says why once, and the choice goes back to Standard so it doesn't say so
-/// every time.
+/// Tracks the selected local appearance while Now Playing is open.
 @MainActor @Observable final class MusicSkinAccess {
     static let shared = MusicSkinAccess()
-    static let freeTries = 3
-    private static func usedKey(_ skin: MusicPlayerSkin) -> String { "music.playerSkin.freeTriesUsed.\(skin.rawValue)" }
-
-    /// What Now Playing shows while it's open.
     private(set) var showing = MusicPlayerSkin.standard
-    /// A try refused, for the toast (MusicSkinRefusalToast), and the style it was for.
-    private(set) var refusal: UUID?
-    private(set) var refused = MusicPlayerSkin.glass
-    /// Free tries used so far per style, kept in UserDefaults.
-    private(set) var used: [MusicPlayerSkin: Int] = Dictionary(uniqueKeysWithValues: MusicPlayerSkin.allCases.filter(\.proOnly).map {
-        ($0, UserDefaults.standard.integer(forKey: MusicSkinAccess.usedKey($0)))
-    })
-    func triesLeft(_ skin: MusicPlayerSkin) -> Int { max(0, Self.freeTries - (used[skin] ?? 0)) }
-
-    /// Under the styles in the Player Style menus, for anyone without Pro: the tries left of each, or that they're used up.
-    var note: String {
-        let styles = MusicPlayerSkin.offered.filter(\.proOnly)
-        // One style per line. As a single comma-joined line the "Free tries left: Glass 3, Studio 3" tail was cut
-        // off in the Player Style menu at normal text sizes (#5183, #5186); only the smallest font showed it all.
-        let left = styles.map { L10n.text("%@ %d", $0.name, triesLeft($0)) }.joined(separator: "\n")
-        let any = styles.contains { triesLeft($0) > 0 }
-        return L10n.text("Glass and Studio are for Pro members.") + "\n"
-            + (any ? L10n.text("Free tries left: %@", left) : L10n.text("Your free tries are used up."))
-    }
-    /// A locked style picked in the Music page's Player Style menu, for the notice there (MusicSkinRefusalToast with
-    /// `picks`): the menu shows only a lock, so picking says what the lock means (#5373).
-    private(set) var pick: UUID?
-    private(set) var picked = MusicPlayerSkin.glass
-    /// The notice's second line: the tries left of the style picked, or that they're used up.
-    func triesNote(_ skin: MusicPlayerSkin) -> String {
-        triesLeft(skin) > 0 ? L10n.text("Free tries left: %@", L10n.text("%@ %d", skin.name, triesLeft(skin)))
-            : L10n.text("Your free tries of %@ are used up.", skin.name)
-    }
-    func notePick(_ skin: MusicPlayerSkin) {
-        guard skin.proOnly, MusicPlayerSkin.offered.contains(skin), !AccountStore.shared.isPro else { pick = nil; return }
-        picked = skin
-        pick = UUID()
-        AccessibilityNotification.Announcement(L10n.text("Glass and Studio are for Pro members.") + " " + triesNote(skin)).post()
-    }
-    func clearPick(_ id: UUID) { if pick == id { pick = nil } }
     @ObservationIgnored private var open = false
-    /// The styles this opening already used a try on: switching back to one is free until Now Playing closes.
-    @ObservationIgnored private var triedThisOpening: Set<MusicPlayerSkin> = []
 
-    private var chosen: MusicPlayerSkin {
-        MusicPlayerSkin(rawValue: UserDefaults.standard.string(forKey: MusicPlayerSkin.key) ?? "") ?? .standard
-    }
-
-    /// Now Playing opened (MusicPlaybackSession.presentsPlayer).
     func opened() {
         open = true
-        triedThisOpening = []
-        showing = admit(chosen)
+        let saved = UserDefaults.standard.string(forKey: MusicPlayerSkin.key) ?? ""
+        showing = MusicPlayerSkin(rawValue: saved) ?? .standard
     }
 
     func closed() { open = false }
 
-    /// The choice changed: in Music Settings, the song's menu or the transport bar.
     func chose(_ skin: MusicPlayerSkin) {
         guard open else { return }
-        showing = admit(skin)
-    }
-
-    func clear(_ id: UUID) { if refusal == id { refusal = nil } }
-
-    private func admit(_ choice: MusicPlayerSkin) -> MusicPlayerSkin {
-        let skin = MusicPlayerSkin.shown(choice)
-        guard skin.proOnly, !AccountStore.shared.isPro, !triedThisOpening.contains(skin) else { return skin }
-        #if DEBUG
-        // A Mac QA run shares the real app's preferences (CFFIXED_USER_HOME doesn't move them): it uses no tries and
-        // never sets the choice back.
-        if UserDefaults.standard.bool(forKey: "qaIsolatedData") { return skin }
-        #endif
-        let count = used[skin] ?? 0
-        if count < Self.freeTries {
-            used[skin] = count + 1
-            UserDefaults.standard.set(count + 1, forKey: Self.usedKey(skin))
-            triedThisOpening.insert(skin)
-            return skin
-        }
-        refused = skin
-        refusal = UUID()
-        AccessibilityNotification.Announcement(
-            L10n.text("Glass and Studio are for Pro members.") + " " + L10n.text("Your free tries of %@ are used up.", skin.name)).post()
-        UserDefaults.standard.set(MusicPlayerSkin.standard.rawValue, forKey: MusicPlayerSkin.key)
-        return .standard
+        showing = skin
     }
 }
 
@@ -151,10 +66,7 @@ struct MusicPlayerStyleButton: View {
 
     var body: some View {
         Menu {
-            // A lock on the styles Pro brings, instead of the paragraph under the menu: the paragraph made the menu
-            // tall for one line of it (#5373). Picking a locked style says what the lock means, in a notice over the
-            // page (MusicSkinAccess.notePick); the settings page keeps the whole note.
-            Picker(L10n.text("Player Style"), selection: Binding(get: { skin }, set: { skin = $0; MusicSkinAccess.shared.notePick($0) })) {
+            Picker(L10n.text("Player Style"), selection: $skin) {
                 MusicPlayerStyleChoices()
             }
             .pickerStyle(.inline)
@@ -176,92 +88,12 @@ struct MusicPlayerStyleButton: View {
     }
 }
 
-/// The styles as the rows of a Player Style menu: a lock on the ones Pro brings, for anyone without Pro (#5373).
+/// The styles as the rows of a Player Style menu.
 struct MusicPlayerStyleChoices: View {
     var body: some View {
-        let locked = !AccountStore.shared.isPro && MusicPlayerSkin.offered.contains(where: \.proOnly)
         ForEach(MusicPlayerSkin.offered) { style in
-            if !locked {
-                Text(style.name).tag(style)
-            } else if style.proOnly {
-                Label(style.name, menuIcon: "lock.fill").tag(style)
-            } else {
-                #if os(iOS)
-                // iOS 26 menus draw a row's picture before its name and start a row without one further left: an
-                // empty picture keeps the free styles' names in line with the locked ones'.
-                Label { Text(style.name) } icon: { Image(uiImage: Self.blank) }.tag(style)
-                #else
-                Text(style.name).tag(style)
-                #endif
-            }
+            Text(style.name).tag(style)
         }
-    }
-
-    #if os(iOS)
-    private static let blank = UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20)).image { _ in }
-    #endif
-}
-
-/// Over Now Playing, for a few seconds after a free try was refused: the styles but Standard are for Pro members.
-/// With `picks`, over the Music page instead, after a locked style was picked in its Player Style menu: the same
-/// line, and the tries left of that style.
-struct MusicSkinRefusalToast: ViewModifier {
-    var picks = false
-    @State private var access = MusicSkinAccess.shared
-
-    #if os(tvOS)
-    private static let icon: CGFloat = 40, title: CGFloat = 28, hint: CGFloat = 24, height: CGFloat = 76, spacing: CGFloat = 14, inset: CGFloat = 70
-    #elseif os(macOS)
-    private static let icon: CGFloat = 24, title: CGFloat = 14, hint: CGFloat = 12, height: CGFloat = 44, spacing: CGFloat = 9, inset: CGFloat = 64
-    #else
-    private static let icon: CGFloat = 24, title: CGFloat = 15, hint: CGFloat = 13, height: CGFloat = 52, spacing: CGFloat = 10, inset: CGFloat = 8
-    #endif
-    /// From the top of the Music page, under its bar.
-    #if os(tvOS)
-    private static let pageInset: CGFloat = 40
-    #else
-    private static let pageInset: CGFloat = 8
-    #endif
-
-    func body(content: Content) -> some View {
-        content.overlay(alignment: .top) {
-            ZStack {
-                if let id = picks ? access.pick : access.refusal {
-                    label
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                        .task(id: id) {
-                            try? await Task.sleep(for: .seconds(3.5))
-                            guard !Task.isCancelled else { return }
-                            withAnimation(.smooth(duration: 0.3)) { if picks { access.clearPick(id) } else { access.clear(id) } }
-                        }
-                }
-            }
-            .padding(.top, picks ? Self.pageInset : Self.inset)
-            .padding(.horizontal, 16)
-            .animation(.smooth(duration: 0.35), value: picks ? access.pick : access.refusal)
-            .allowsHitTesting(false)
-        }
-    }
-
-    private var label: some View {
-        HStack(spacing: Self.spacing) {
-            Image(systemName: "lock.fill")
-                .font(.system(size: Self.icon * 0.45, weight: .bold))
-                .frame(width: Self.icon, height: Self.icon)
-                .background(Circle().fill(Color(red: 0.62, green: 0.4, blue: 0.95)))
-            VStack(alignment: .leading, spacing: 1) {
-                Text(L10n.text("Glass and Studio are for Pro members.")).font(.system(size: Self.title, weight: .semibold))
-                Text(picks ? access.triesNote(access.picked) : L10n.text("Your free tries of %@ are used up.", access.refused.name))
-                    .font(.system(size: Self.hint)).foregroundStyle(.white.opacity(0.7))
-            }
-            .lineLimit(1).minimumScaleFactor(0.7)
-        }
-        .foregroundStyle(.white)
-        .padding(.leading, Self.height * 0.2).padding(.trailing, Self.height * 0.45)
-        .frame(height: Self.height)
-        .background(Capsule().fill(Color.black.opacity(0.55)))
-        .glassSurface(.regular, in: Capsule())
-        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -326,9 +158,6 @@ struct MusicPlayerStyleSection: View {
     var body: some View {
         Section {
             Picker(L10n.text("Player Style"), selection: $skin.animation(.smooth)) {
-                // The same rows as the Player Style menus, with a lock on the styles Pro brings: here they looked
-                // like any other style, so a Pro skin could be picked without a sign and only Now Playing said why
-                // (#7411).
                 MusicPlayerStyleChoices()
             }
             .accessibilityIdentifier("music.playerSkin")
@@ -347,7 +176,6 @@ struct MusicPlayerStyleSection: View {
                     Text(L10n.text("How Now Playing looks. It's also in the song's More menu."))
                     #endif
                 }
-                if !AccountStore.shared.isPro { Text(MusicSkinAccess.shared.note) }
             }
         }
     }

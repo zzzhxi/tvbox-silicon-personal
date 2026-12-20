@@ -69,7 +69,7 @@ static void runJVM(void) {
 
 '''+s[b:]
 main.write_text(s)
-info=dict(CFBundleIdentifier='com.tvbox.yingxia.SourceSweep',CFBundleExecutable='SourceSweep',CFBundleName='Source Sweep',CFBundleVersion='1',CFBundleShortVersionString='1.0',CFBundlePackageType='APPL',MinimumOSVersion='17.0',UIDeviceFamily=[family],UILaunchScreen={},NSAppTransportSecurity={'NSAllowsArbitraryLoads':True},UIApplicationSceneManifest={'UIApplicationSupportsMultipleScenes':False,'UISceneConfigurations':{'UIWindowSceneSessionRoleApplication':[{'UISceneConfigurationName':'Runtime','UISceneDelegateClassName':'SpikeSceneDelegate'}]}})
+info=dict(CFBundleIdentifier='io.github.zzzhxi.yingxiapersonal.SourceSweep',CFBundleExecutable='SourceSweep',CFBundleName='Source Sweep',CFBundleVersion='1',CFBundleShortVersionString='1.0',CFBundlePackageType='APPL',MinimumOSVersion='17.0',UIDeviceFamily=[family],UILaunchScreen={},NSAppTransportSecurity={'NSAllowsArbitraryLoads':True},UIApplicationSceneManifest={'UIApplicationSupportsMultipleScenes':False,'UISceneConfigurations':{'UIWindowSceneSessionRoleApplication':[{'UISceneConfigurationName':'Runtime','UISceneDelegateClassName':'SpikeSceneDelegate'}]}})
 (app/'Info.plist').write_bytes(plistlib.dumps(info))
 PY
 clang -target "$TRIPLE" -isysroot "$(xcrun --sdk "$PLATFORM" --show-sdk-path)" -c Runtime/AppleRuntime/Native/ApplePython.c -o "$WORK/ApplePython-$TARGET.o"

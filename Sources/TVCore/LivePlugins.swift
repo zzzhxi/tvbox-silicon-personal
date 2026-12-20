@@ -101,7 +101,7 @@ public final class LivePlugins: @unchecked Sendable {
         let location: FileManager.SearchPathDirectory = .applicationSupportDirectory
         #endif
         self.folder = folder ?? FileManager.default.urls(for: location, in: .userDomainMask)[0]
-            .appendingPathComponent("com.tvbox.yingxia/LivePlugins", isDirectory: true)
+            .appendingPathComponent("io.github.zzzhxi.yingxiapersonal/LivePlugins", isDirectory: true)
         saved = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) } ?? Saved()
     }
 
@@ -123,14 +123,14 @@ public final class LivePlugins: @unchecked Sendable {
         !id.isEmpty && id.count <= 64 && id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" || $0 == ".") }
     }
 
-    /// The index address a pasted text names: an index URL, an `angellive://` or `yingxia://` install link (its
+    /// The index address a pasted text names: an index URL, an `angellive://` or `yingxiapersonal://` install link (its
     /// `source` an address or a short key), or a short key alone.
     public static func sourceAddress(_ text: String) -> URL? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
         if let url = URL(string: text), let scheme = url.scheme?.lowercased() {
             if scheme == "http" || scheme == "https" { return url }
-            if ["angellive", "yingxia"].contains(scheme),
+            if ["angellive", SubscriptionImportLink.scheme].contains(scheme),
                let source = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "source" })?.value {
                 return sourceAddress(source)
             }
@@ -350,7 +350,7 @@ extension LivePlugins {
     }
 
     static var previewFolder: URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("com.tvbox.yingxia/LivePluginIcons", isDirectory: true)
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("io.github.zzzhxi.yingxiapersonal/LivePluginIcons", isDirectory: true)
     }
 }
 

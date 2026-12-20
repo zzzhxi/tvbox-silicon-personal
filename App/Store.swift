@@ -417,7 +417,7 @@ import TVCore
     /// (cfprefsd ignores CFFIXED_USER_HOME), so `-qaMusicLibrary` would otherwise like songs in their real library.
     private static func qaLibraryDefaults(base: UserDefaults) -> UserDefaults? {
         #if DEBUG && os(macOS)
-        if isolated(base) { return UserDefaults(suiteName: "com.tvbox.yingxia.qa.library") }
+        if isolated(base) { return UserDefaults(suiteName: "io.github.zzzhxi.yingxiapersonal.qa.library") }
         #endif
         return nil
     }
@@ -441,7 +441,7 @@ import TVCore
             return (defaults, defaults, PlaybackHistory(file: folder.appending(path: "playback-history-v1.json"), database: database, defaults: defaults), folder)
         }
         if isolated(base) {
-            let player = UserDefaults(suiteName: "com.tvbox.yingxia.qa.player") ?? base
+            let player = UserDefaults(suiteName: "io.github.zzzhxi.yingxiapersonal.qa.player") ?? base
             let database = URL.cachesDirectory.appending(path: "qa-player-UserData.sqlite")
             EpisodeSkipSettings.keep(in: database, for: player)
             return (base, player, PlaybackHistory(file: URL.cachesDirectory.appending(path: "qa-player-history.json"), database: database, defaults: player), nil)
@@ -452,7 +452,6 @@ import TVCore
     }
     init(defaults: UserDefaults = .standard) {
         #if os(macOS)
-        if defaults === UserDefaults.standard { Self.adoptPreviousBundleDefaults(defaults) }
         #endif
         baseDefaults = defaults
         // Tests and QA's isolated data stay in the main profile.
@@ -2714,25 +2713,6 @@ import TVCore
         }
     }
 }
-
-#if os(macOS)
-extension Store {
-    /// The Developer ID app uses `com.jo32.yingxia.macos`. Adopt settings from the previous Mac
-    /// domains once, newest first, keeping any values already set in this domain. The app isn't
-    /// sandboxed, so it can read the old domains. Application Support and Caches keep their
-    /// `com.tvbox.yingxia` folder and need nothing.
-    static func adoptPreviousBundleDefaults(_ defaults: UserDefaults) {
-        for previous in ["com.jo32.yingxia.mac", "com.tvbox.yingxia.mac"] {
-            let done = "adoptedDefaults." + previous
-            guard Bundle.main.bundleIdentifier != previous, !defaults.bool(forKey: done) else { continue }
-            for (key, value) in defaults.persistentDomain(forName: previous) ?? [:] where defaults.object(forKey: key) == nil {
-                defaults.set(value, forKey: key)
-            }
-            defaults.set(true, forKey: done)
-        }
-    }
-}
-#endif
 
 /// How this build reaches people. App Store and TestFlight builds are archived with
 /// `SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) APPSTORE'`; direct downloads and sideloaded

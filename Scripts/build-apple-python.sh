@@ -111,7 +111,7 @@ find "$DEST/python" "$DEST/PythonHost" -name '*.so' | sort | while read -r libra
   mkdir -p "$DEST/$framework"
   cp "$XCFRAMEWORK/build/$FAMILY-dylib-Info-template.plist" "$DEST/$framework/Info.plist"
   plutil -replace CFBundleExecutable -string "$module" "$DEST/$framework/Info.plist"
-  plutil -replace CFBundleIdentifier -string "com.tvbox.yingxia.python.$(echo "$module" | tr _ -)" "$DEST/$framework/Info.plist"
+  plutil -replace CFBundleIdentifier -string "io.github.zzzhxi.yingxiapersonal.python.$(echo "$module" | tr _ -)" "$DEST/$framework/Info.plist"
   mv "$library" "$DEST/$framework/$module"
   if lipo -archs "$DEST/$framework/$module" | grep -q ' '; then
     lipo -thin arm64 "$DEST/$framework/$module" -output "$DEST/$framework/$module.arm64"

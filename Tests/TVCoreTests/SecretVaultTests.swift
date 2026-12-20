@@ -14,7 +14,7 @@ private func folder() throws -> URL {
     #expect(SecretStores.app is MemorySecretStore)
     #expect(CloudDriveAccounts.vault.legacyFile == nil && CloudDriveAccounts.vault.legacyDefaults == nil)
     #expect(AListServers.vault.legacyFile == nil && AListServers.vault.legacyDefaults == nil)
-    #expect(!CloudDriveAccounts.pluginFileURL.path.contains("/Library/Caches/com.tvbox.yingxia"))
+    #expect(!CloudDriveAccounts.pluginFileURL.path.contains("/Library/Caches/io.github.zzzhxi.yingxiapersonal"))
 }
 
 /// #3782: the first read moves the old plain file into the store, deletes it, and gives plugin hosts a copy.

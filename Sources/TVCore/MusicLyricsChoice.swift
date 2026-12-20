@@ -176,9 +176,9 @@ public struct MusicImportedLyricsStore: Sendable {
     public static let shared = MusicImportedLyricsStore(folder: defaultFolder)
     static var defaultFolder: URL {
         #if os(tvOS)
-        URL.cachesDirectory.appending(path: "com.tvbox.yingxia/ImportedLyrics", directoryHint: .isDirectory)
+        URL.cachesDirectory.appending(path: "io.github.zzzhxi.yingxiapersonal/ImportedLyrics", directoryHint: .isDirectory)
         #else
-        URL.applicationSupportDirectory.appending(path: "com.tvbox.yingxia/ImportedLyrics", directoryHint: .isDirectory)
+        URL.applicationSupportDirectory.appending(path: "io.github.zzzhxi.yingxiapersonal/ImportedLyrics", directoryHint: .isDirectory)
         #endif
     }
     /// An import is at most 1 MB of TTML; its lyrics as JSON stay well under this.

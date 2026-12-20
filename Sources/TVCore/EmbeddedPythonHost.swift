@@ -136,7 +136,7 @@ public actor EmbeddedPythonHost {
     static let storageRoot: URL = {
         let manager = FileManager.default
         #if os(iOS)
-        let root = manager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("com.tvbox.yingxia/EmbeddedPython", isDirectory: true)
+        let root = manager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("io.github.zzzhxi.yingxiapersonal/EmbeddedPython", isDirectory: true)
         try? manager.createDirectory(at: root, withIntermediateDirectories: true)
         var excluded = root
         var values = URLResourceValues()
@@ -144,7 +144,7 @@ public actor EmbeddedPythonHost {
         try? excluded.setResourceValues(values)
         return root
         #else
-        return manager.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("com.tvbox.yingxia/EmbeddedPython", isDirectory: true)
+        return manager.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("io.github.zzzhxi.yingxiapersonal/EmbeddedPython", isDirectory: true)
         #endif
     }()
 }

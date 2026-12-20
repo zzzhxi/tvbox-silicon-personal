@@ -33,7 +33,7 @@ public final class MPVPlayer: @unchecked Sendable {
     /// Called on the player's event queue.
     public var onEvent: (@Sendable (Event) -> Void)?
     private var handle: OpaquePointer?
-    private let events = DispatchQueue(label: "com.tvbox.yingxia.mpv.events")
+    private let events = DispatchQueue(label: "io.github.zzzhxi.yingxiapersonal.mpv.events")
     private let lock = NSLock()
     /// Byte sources `load(_:name:start:)` gave mpv, by the identifier in their `yingxia://` address.
     private var sources: [String: RemuxSource] = [:]

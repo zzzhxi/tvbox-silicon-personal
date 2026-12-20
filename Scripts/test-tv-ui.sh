@@ -1,5 +1,5 @@
 #!/bin/bash
-# Siri Remote acceptance on a tvOS simulator, in a separate bundle (com.tvbox.yingxia.qa.tv) with
+# Siri Remote acceptance on a tvOS simulator, in a separate bundle (io.github.zzzhxi.yingxiapersonal.qa.tv) with
 # no JAR runtime and isolated data, against Scripts/qa-server.py. The user's app is never touched.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -7,9 +7,9 @@ SIMULATOR_ID="${1:?Usage: Scripts/test-tv-ui.sh <tvOS simulator UUID> [xcodebuil
 shift
 OUT=build/TVUI
 mkdir -p "$OUT"
-xcrun simctl terminate "$SIMULATOR_ID" com.tvbox.yingxia.qa.tv-tests.xctrunner 2>/dev/null || true
+xcrun simctl terminate "$SIMULATOR_ID" io.github.zzzhxi.yingxiapersonal.qa.tv-tests.xctrunner 2>/dev/null || true
 # Downloads live outside -qaIsolatedData; start each run without the last run's.
-xcrun simctl uninstall "$SIMULATOR_ID" com.tvbox.yingxia.qa.tv 2>/dev/null || true
+xcrun simctl uninstall "$SIMULATOR_ID" io.github.zzzhxi.yingxiapersonal.qa.tv 2>/dev/null || true
 if lsof -tiTCP:8776 -sTCP:LISTEN >/dev/null; then
   echo 'Port 8776 is occupied; stop the previous QA server first.' >&2
   exit 1
@@ -48,7 +48,7 @@ targets:
       - package: TVCore
     settings:
       SWIFT_VERSION: '6.0'
-      PRODUCT_BUNDLE_IDENTIFIER: com.tvbox.yingxia.qa.tv
+      PRODUCT_BUNDLE_IDENTIFIER: io.github.zzzhxi.yingxiapersonal.qa.tv
       ENABLE_DEBUG_DYLIB: NO
       ASSETCATALOG_COMPILER_APPICON_NAME: App Icon & Top Shelf Image
     info:
@@ -67,7 +67,7 @@ targets:
       - target: TVUI
     settings:
       SWIFT_VERSION: '6.0'
-      PRODUCT_BUNDLE_IDENTIFIER: com.tvbox.yingxia.qa.tv-tests
+      PRODUCT_BUNDLE_IDENTIFIER: io.github.zzzhxi.yingxiapersonal.qa.tv-tests
       GENERATE_INFOPLIST_FILE: YES
 schemes:
   TVAcceptance:

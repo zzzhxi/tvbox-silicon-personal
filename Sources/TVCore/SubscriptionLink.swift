@@ -1,10 +1,10 @@
 import Foundation
 
 /// A link that asks Yingxia to add a subscription, as a web page shares one:
-/// `yingxia://import?url=<percent-encoded address>&name=<optional>`. The app confirms it before fetching
+/// `yingxiapersonal://import?url=<percent-encoded address>&name=<optional>`. The app confirms it before fetching
 /// anything, so a page can point at a subscription but never add one on its own (#167).
 public struct SubscriptionImportLink: Sendable, Equatable, Identifiable {
-    public static let scheme = "yingxia"
+    public static let scheme = "yingxiapersonal"
     public static let action = "import"
 
     /// The subscription's address, as it will be fetched.
@@ -46,7 +46,7 @@ public struct SubscriptionImportLink: Sendable, Equatable, Identifiable {
     }
 }
 
-/// `yingxia://install-source?source=<key or address>`: a live plugin source to add (Settings › Live Plugins),
+/// `yingxiapersonal://install-source?source=<key or address>`: a live plugin source to add (Settings › Live Plugins),
 /// as plugin sites write `angellive://install-source` links.
 public struct LivePluginSourceLink: Sendable, Equatable, Identifiable {
     public let source: String

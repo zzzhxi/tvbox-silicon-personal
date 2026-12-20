@@ -19,7 +19,7 @@ settings:
     MARKETING_VERSION: '1.8.58'
     CURRENT_PROJECT_VERSION: '97'
     GENERATE_INFOPLIST_FILE: YES
-    INFOPLIST_KEY_CFBundleDisplayName: Yingxia
+    INFOPLIST_KEY_CFBundleDisplayName: Yingxia Personal
     INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.entertainment
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     CODE_SIGN_STYLE: Automatic
@@ -105,7 +105,7 @@ targetTemplates:
     info:
       path: Config/Info-${target_name}.plist
       properties:
-        CFBundleDisplayName: Yingxia
+        CFBundleDisplayName: Yingxia Personal
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en, zh-Hans, zh-Hant, ja]
         NSAppTransportSecurity:
@@ -132,7 +132,7 @@ targetTemplates:
     info:
       path: Config/Info-${target_name}.plist
       properties:
-        CFBundleDisplayName: Yingxia
+        CFBundleDisplayName: Yingxia Personal
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en, zh-Hans, zh-Hant, ja, ko]
         YingxiaAppGroup: $(YINGXIA_APP_GROUP)
@@ -193,8 +193,8 @@ targets:
         # yingxia://import, the link a web page uses to hand over a subscription (#167). The same scheme
         # carries the Douyin sign-in on iPhone, where the target below registers it.
         CFBundleURLTypes:
-          - CFBundleURLName: com.tvbox.yingxia.handoff
-            CFBundleURLSchemes: [yingxia]
+          - CFBundleURLName: io.github.zzzhxi.yingxiapersonal.handoff
+            CFBundleURLSchemes: [yingxiapersonal]
         # Open With: a .json, .m3u, .txt, .py, .js, .yxjs or .yxpy file opens as a subscription (#983, #6840).
         # Alternate, so Yingxia is offered but never becomes the default app for these types.
         CFBundleDocumentTypes:
@@ -273,8 +273,8 @@ targets:
         YingxiaAppGroup: $(YINGXIA_APP_GROUP)
     settings:
       # The app's bundle ID; its widget extension's is this plus .widgets (Docs/widgets.md).
-      YINGXIA_APP_ID: com.jo32.yingxia.macos
-      YINGXIA_APP_GROUP: WWNM49L69R.$(YINGXIA_APP_ID)
+      YINGXIA_APP_ID: io.github.zzzhxi.yingxiapersonal.macos
+      YINGXIA_APP_GROUP: group.$(YINGXIA_APP_ID)
       PRODUCT_BUNDLE_IDENTIFIER: $(YINGXIA_APP_ID)
       CODE_SIGN_ENTITLEMENTS: Config/macOS/App.entitlements
       ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -336,7 +336,7 @@ targets:
       ARCHS: arm64
       # The app's bundle ID; its widget extension's is this plus .widgets. Yingxia Beta and Pro set YINGXIA_APP_ID, never
       # PRODUCT_BUNDLE_IDENTIFIER, which would give the extension the app's ID too (Scripts/testflight-upload.sh).
-      YINGXIA_APP_ID: com.jo32.yingxia.ios
+      YINGXIA_APP_ID: io.github.zzzhxi.yingxiapersonal.ios
       YINGXIA_APP_GROUP: group.$(YINGXIA_APP_ID)
       PRODUCT_BUNDLE_IDENTIFIER: $(YINGXIA_APP_ID)
       # The App Group alone; release scripts pass Config/iOS/iCloud.entitlements and the like (each with the group).
@@ -379,8 +379,8 @@ targets:
                 UISceneDelegateClassName: ExternalDisplaySceneDelegate
         # yingxia://douyin-login, the code an Apple TV shows to receive the Douyin sign-in.
         CFBundleURLTypes:
-          - CFBundleURLName: com.tvbox.yingxia.handoff
-            CFBundleURLSchemes: [yingxia]
+          - CFBundleURLName: io.github.zzzhxi.yingxiapersonal.handoff
+            CFBundleURLSchemes: [yingxiapersonal]
         # The share sheet and Open In: a .json, .m3u, .txt, .py, .js, .yxjs or .yxpy file opens as a subscription (#983, #6840,
         # App/TVBoxApp.swift). Alternate, so Yingxia is offered but never becomes the default app for these types;
         # in place, so the app copies the file itself and Open In leaves no copy in Documents/Inbox.
@@ -516,7 +516,7 @@ targets:
       # and JNI entry points with dlsym; keep the global ones that -export_dynamic exports.
       STRIP_STYLE: non-global
       ARCHS: arm64
-      PRODUCT_BUNDLE_IDENTIFIER: com.jo32.yingxia.tv
+      PRODUCT_BUNDLE_IDENTIFIER: io.github.zzzhxi.yingxiapersonal.tv
       # The App Group shared with the Top Shelf extension, plus whatever ICLOUD_ENTITLEMENTS adds: the file of the same
       # name in Config/tvOS (App.entitlements when it is empty).
       CODE_SIGN_ENTITLEMENTS: Config/tvOS/$(ICLOUD_ENTITLEMENTS:file:default=App.entitlements)
@@ -528,11 +528,11 @@ targets:
       properties:
         ITSAppUsesNonExemptEncryption: false
         # The App Group the Top Shelf extension reads (Sources/TVCore/TopShelfSnapshot.swift), as the widgets name theirs.
-        YingxiaAppGroup: group.com.jo32.yingxia.tv
+        YingxiaAppGroup: group.io.github.zzzhxi.yingxiapersonal.tv
         # yingxia://widget/... links, which the Top Shelf's posters open (App/TopShelfPublisher.swift).
         CFBundleURLTypes:
-          - CFBundleURLName: com.tvbox.yingxia.handoff
-            CFBundleURLSchemes: [yingxia]
+          - CFBundleURLName: io.github.zzzhxi.yingxiapersonal.handoff
+            CFBundleURLSchemes: [yingxiapersonal]
         # The alternate icons (Settings › App Icon), image stacks in Config/tvOS/Assets.xcassets. tvOS takes them as an
         # array of names. ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES would make actool write iOS's dictionary form,
         # which App Store Connect refuses for tvOS (ITMS-90471, "missing the Alternate Icon asset").
@@ -545,7 +545,7 @@ targets:
     templates: [WidgetExtension]
     platform: iOS
     settings:
-      YINGXIA_APP_ID: com.jo32.yingxia.ios
+      YINGXIA_APP_ID: io.github.zzzhxi.yingxiapersonal.ios
       YINGXIA_APP_GROUP: group.$(YINGXIA_APP_ID)
       CODE_SIGN_ENTITLEMENTS: Config/iOS/Widgets.entitlements
       TARGETED_DEVICE_FAMILY: '1,2'
@@ -553,8 +553,8 @@ targets:
     templates: [WidgetExtension]
     platform: macOS
     settings:
-      YINGXIA_APP_ID: com.jo32.yingxia.macos
-      YINGXIA_APP_GROUP: WWNM49L69R.$(YINGXIA_APP_ID)
+      YINGXIA_APP_ID: io.github.zzzhxi.yingxiapersonal.macos
+      YINGXIA_APP_GROUP: group.$(YINGXIA_APP_ID)
       CODE_SIGN_ENTITLEMENTS: Config/macOS/Widgets.entitlements
       ENABLE_HARDENED_RUNTIME: YES
   # Apple TV's Top Shelf (#3686), embedded in TVBox-tvOS. It only reads what the app writes into the App Group, so it
@@ -566,15 +566,15 @@ targets:
       - path: TopShelf
       - path: Sources/TVCore/TopShelfSnapshot.swift
     settings:
-      PRODUCT_BUNDLE_IDENTIFIER: com.jo32.yingxia.tv.shelf
+      PRODUCT_BUNDLE_IDENTIFIER: io.github.zzzhxi.yingxiapersonal.tv.shelf
       CODE_SIGN_ENTITLEMENTS: Config/tvOS/TopShelf.entitlements
       ARCHS: arm64
       SKIP_INSTALL: YES
     info:
       path: Config/Info-TVBox-TopShelf.plist
       properties:
-        CFBundleDisplayName: Yingxia
-        YingxiaAppGroup: group.com.jo32.yingxia.tv
+        CFBundleDisplayName: Yingxia Personal
+        YingxiaAppGroup: group.io.github.zzzhxi.yingxiapersonal.tv
         # App Store Connect refuses an arm64 extension without it (ITMS-90502, 1.7.7 (79)).
         UIRequiredDeviceCapabilities: [arm64]
         NSExtension:

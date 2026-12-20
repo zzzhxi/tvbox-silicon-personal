@@ -226,7 +226,6 @@ struct MusicView: View {
         .onChange(of: search.kind) { picker.end() }
         .musicPlayerInset()
         // What a lock in the Player Style menu means, once a locked style is picked there (#5373).
-        .modifier(MusicSkinRefusalToast(picks: true))
         #if !os(tvOS)
         // A floating Back to Top button on the search results once scrolled down, as a source's video list has
         // (#3156, #6937): a long song list is then one tap from the search field again. Not on tvOS, where a button

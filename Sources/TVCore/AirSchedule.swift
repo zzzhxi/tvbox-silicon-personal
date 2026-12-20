@@ -223,7 +223,7 @@ public actor AirSchedules {
     private var cache: [Int: AirSchedule]?
     private var running: [Int: Task<AirSchedule?, Never>] = [:]
 
-    public init(file: URL? = URL.cachesDirectory.appending(path: "com.tvbox.yingxia/air-schedules.json"), lifetime: TimeInterval = 12 * 3600,
+    public init(file: URL? = URL.cachesDirectory.appending(path: "io.github.zzzhxi.yingxiapersonal/air-schedules.json"), lifetime: TimeInterval = 12 * 3600,
                 fetch: @escaping Fetch = { id, season in try await TMDBMatch.details(.tv, id: id, season: season) }) {
         self.file = file; self.lifetime = lifetime; self.fetch = fetch
     }

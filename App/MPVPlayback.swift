@@ -767,7 +767,7 @@ final class MPVStandInItem: AVPlayerItem {
     }
 
     /// The identifier of the stand-in's one metadata entry.
-    static let identifier = AVMetadataIdentifier(rawValue: "mdta/com.tvbox.yingxia.stand-in")
+    static let identifier = AVMetadataIdentifier(rawValue: "mdta/io.github.zzzhxi.yingxiapersonal.stand-in")
 
     /// A clip `seconds` long holding one timed-metadata entry from start to end, and nothing else: a few hundred
     /// bytes. (A one-second clip stretched in an `AVMutableComposition` plays on the Mac, but tvOS refuses the

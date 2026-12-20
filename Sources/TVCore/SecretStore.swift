@@ -291,10 +291,10 @@ public enum SecretStores {
                              isOn: { UserDefaults.standard.object(forKey: CloudSync.enabledKey) as? Bool ?? true })
         : MemorySecretStore()
     public static var isApp: Bool { Bundle.main.bundleURL.pathExtension == "app" }
-    static let service = "com.tvbox.yingxia.secrets"
+    static let service = "io.github.zzzhxi.yingxiapersonal.secrets"
     /// The Keychain access group every Yingxia app has (`keychain-access-groups` in Config/*iCloud*.entitlements and
     /// Scripts/package-mac-release.sh). Builds without it keep sign-ins on the device.
-    static let syncGroup = "WWNM49L69R.com.jo32.yingxia.shared"
+    static let syncGroup = "group.io.github.zzzhxi.yingxiapersonal.shared"
 
     /// Back on screen: sign-ins another device saved meanwhile are read again.
     public static func refresh() { (app as? SyncingSecretStore)?.refresh() }
@@ -465,7 +465,7 @@ extension SecretVault {
         do { try write(nil) } catch { Diagnostics.shared.record(.warning, "secrets", "\(account) not removed: \(error)") }
     }
 
-    /// A sign-in that was a plain `account.json` in `com.tvbox.yingxia/<folder>` (Application Support; Caches on tvOS,
+    /// A sign-in that was a plain `account.json` in `io.github.zzzhxi.yingxiapersonal/<folder>` (Application Support; Caches on tvOS,
     /// with a copy in user defaults under `defaultsKey`). Outside the app nothing old is moved.
     static func signIn(_ account: String, folder: String, defaultsKey: String, store: any SecretStore = SecretStores.app) -> SecretVault {
         let isApp = SecretStores.isApp
@@ -487,6 +487,6 @@ extension SecretVault {
         #else
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         #endif
-        return base.appendingPathComponent("com.tvbox.yingxia", isDirectory: true)
+        return base.appendingPathComponent("io.github.zzzhxi.yingxiapersonal", isDirectory: true)
     }
 }

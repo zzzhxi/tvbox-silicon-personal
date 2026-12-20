@@ -197,7 +197,7 @@ actor ComicUnpacking {
 /// The comics cache: tables of contents of remote archives, so a RAR opens at once the second time, and archives
 /// unpacked from others (nested ones, solid ones), up to 2 GB, the least recently used going first.
 enum ComicCache {
-    static var root: URL { URL.cachesDirectory.appending(path: "com.tvbox.yingxia/Comics", directoryHint: .isDirectory) }
+    static var root: URL { URL.cachesDirectory.appending(path: "io.github.zzzhxi.yingxiapersonal/Comics", directoryHint: .isDirectory) }
     static let limit: Int64 = 2 << 30
 
     static func folder(_ kind: String, _ key: String) -> URL {

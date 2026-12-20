@@ -512,7 +512,7 @@ public final class LANDropServer: @unchecked Sendable {
 }
 
 /// Copy from iPhone or iPad: the link the receiving screen shows as its QR code,
-/// `yingxia://transfer?to=http://192.168.1.5:51234/123456`. Yingxia on the phone opens it and, once the viewer taps
+/// `yingxiapersonal://transfer?to=http://192.168.1.5:51234/123456`. Yingxia on the phone opens it and, once the viewer taps
 /// Send, posts its backup to that page. Only a page on this network (an IP address, not a name) with a six-digit code is
 /// taken, so a link on a web page can't send someone's backup anywhere else.
 ///
