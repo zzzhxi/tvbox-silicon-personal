@@ -15,7 +15,7 @@ concurrency:
 jobs:
   build:
     runs-on: xcode-27
-    timeout-minutes: 150
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -26,7 +26,7 @@ jobs:
             output: Debug-iphoneos/TVBox-iOS.app
             bundle: io.github.zzzhxi.yingxiapersonal.ios
     env:
-      AETHER: '0'
+      AETHER: '1'
       HOMEBREW_NO_AUTO_UPDATE: '1'
       JOBS: '4'
     steps:
@@ -47,13 +47,20 @@ jobs:
           brew install xcodegen uv cmake pkgconf autoconf
           test "$(uname -m)" = arm64
           swiftc -frontend -parse App/MusicPlayerSkins.swift App/MusicMacPlayer.swift App/MusicNowPlayingScreen.swift App/MusicPlayerViews.swift App/MusicTVScreen.swift App/MusicView.swift
+      - name: Build AetherEngine with Dolby Vision FEL
+        run: |
+          Scripts/build-apple-aether.sh
+          test -s build/Aether/YXAether.xcframework/Info.plist
+      - name: Fetch iOS Node runtime
+        run: |
+          Scripts/fetch-node-mobile.sh
+          test -s build/NodeMobile/NodeMobile.xcframework/ios-arm64/NodeMobile.framework/NodeMobile
       - name: Build shared media frameworks
         run: |
           Scripts/build-apple-ffmpeg.sh
           Scripts/build-apple-libass.sh
           Scripts/build-apple-sherpa-onnx.sh
           Scripts/build-apple-mpv.sh
-          Scripts/build-apple-aether.sh
       - name: Build plug-in runtimes
         run: |
           # XcodeGen validates all targets; only macOS reads these two directories.
@@ -71,7 +78,7 @@ jobs:
           xcodegen generate
           xcodebuild -project TVBox.xcodeproj -scheme "$SCHEME" -configuration Debug \
             -destination "$DESTINATION" -derivedDataPath build/PersonalDerivedData \
-            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM= AETHER=0 build
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM= AETHER="$AETHER" build
           app="build/PersonalDerivedData/Build/Products/$OUTPUT"
           plist="$app/Info.plist"
           executable="$app"
@@ -80,7 +87,6 @@ jobs:
           binary="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$plist")"
           test -x "$executable/$binary"
           lipo -verify_arch arm64 "$executable/$binary"
-          Scripts/check-aether-frameworks.sh "$app"
       - name: Package build and source identification
         env:
           OUTPUT: ${{ matrix.output }}
@@ -88,9 +94,26 @@ jobs:
           app="build/PersonalDerivedData/Build/Products/$OUTPUT"
           mkdir -p dist
           mkdir -p build/Payload
-          ditto "$app" build/Payload/YingxiaPersonal.app
+          payload=build/Payload/YingxiaPersonal.app
+          ditto "$app" "$payload"
+          Scripts/check-aether-frameworks.sh "$payload"
+          for component in \
+            JavaHost/host.jar lib/modules \
+            Frameworks/Python.framework/Python Frameworks/NodeMobile.framework/NodeMobile \
+            NodeHost/LICENSE.node PlugIns/YingxiaWidgets.appex/YingxiaWidgets; do
+            if [[ ! -s "$payload/$component" ]]; then
+              echo "Missing iOS payload component: $component" >&2
+              exit 1
+            fi
+          done
+          test -d "$payload/python"
+          test -d "$payload/PythonHost"
+          echo 'iOS payload checks passed: AetherEngine, Java, Python, Node.js, and widgets.'
           ditto -c -k --keepParent build/Payload dist/yingxia-personal-ios-arm64-unsigned.ipa
           cp LICENSE Docs/THIRD_PARTY_NOTICES.md dist/
+          mkdir -p dist/AetherEngine-notices
+          cp Vendor/Aether/UPSTREAM.md Vendor/Aether/LICENSE dist/AetherEngine-notices/
+          cp -R Vendor/Aether/LICENSES dist/AetherEngine-notices/
           printf 'Corresponding source: %s/%s/tree/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA" > dist/SOURCE.txt
           (cd dist && shasum -a 256 yingxia-personal-* > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4

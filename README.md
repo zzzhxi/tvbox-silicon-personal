@@ -4,7 +4,8 @@
 
 - **音乐设置 → 播放器样式**：玻璃和录音室是本分支内置的原生样式，无需登录，也不计试用次数。官方账号的 Pro 状态、签名权益验证和官方版不变。
 - 本分支使用独立的应用标识和本地存储命名空间，不从官方版导入旧偏好。内置官方自动更新已关闭。请从本仓库的 Actions 下载自用构建，不要用下方上游链接当作本版下载。
-- Actions 的 macOS 包仅供 Apple Silicon 测试，未做 Developer ID 公证。iPhone/iPad 产物是**未签名 IPA**，不能直接安装，需使用自己的 Apple 配置签名。未打包 Windows 或 Apple TV 产物。构建不包含上游私有脚本密钥，也未启用可选的 AetherEngine。
+- 当前 Actions 只构建 iPhone/iPad 的 **ARM64 未签名 IPA**。不能直接安装，需使用自己的 Apple 配置签名；小组件等能力也取决于你的签名与权限配置。不会自动重打 macOS、Windows 或 Apple TV 产物。
+- iOS 自用构建包含上游固定版本的 AetherEngine 与原有 Dolby Vision Profile 7 完整增强层（FEL）支持。开关需 iOS 17.4+ 和设备支持 HEVC 硬件解码才出现。打包检查会核对 AetherEngine 框架、Java/Python/Node.js 运行时和小组件；不包含上游私有脚本密钥或官方签名凭据。FEL 组件的许可说明见 [Vendor/Aether/UPSTREAM.md](Vendor/Aether/UPSTREAM.md)。
 - 保留 [GPL-3.0-only](LICENSE)、上游著作权声明和[第三方许可](Docs/THIRD_PARTY_NOTICES.md)。构建压缩包中的 `SOURCE.txt` 指向对应源码提交。
 
 ---
