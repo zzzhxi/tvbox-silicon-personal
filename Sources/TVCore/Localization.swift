@@ -13,6 +13,11 @@ public enum L10n {
         return supportedLanguages.contains(match) ? match : "en"
     }
 
+    /// This fork's scene labels have their own table to keep upstream translation merges independent.
+    public static func personalSoundScene(_ key: String) -> String {
+        Bundle.module.localizedString(forKey: key, value: key, table: "PersonalSoundScenes")
+    }
+
     public static func text(_ key: String, _ arguments: CVarArg..., language: String? = nil) -> String {
         let bundle: Bundle
         if let language {

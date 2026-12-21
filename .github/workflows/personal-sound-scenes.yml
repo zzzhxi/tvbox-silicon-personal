@@ -1,0 +1,45 @@
+name: Yingxia Personal Sound Scenes check
+
+on:
+  push:
+    branches: [personal/music-sound-scenes]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sound-scenes:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Parse the changed SwiftUI and test sources
+        run: swiftc -frontend -parse App/MusicSoundView.swift App/MusicSoundController.swift Sources/TVCore/MusicSound.swift Tests/TVCoreTests/MusicSoundSceneTests.swift
+      - name: Test scene behavior with the real sound model and C audio kernel
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d "${RUNNER_TEMP}/scene-check.XXXXXX")"
+          mkdir -p "$work/Sources/TVCore" "$work/Sources/TVMedia/include" "$work/Tests/TVCoreTests"
+          cp Sources/TVCore/MusicSound.swift "$work/Sources/TVCore/"
+          cp Sources/TVMedia/MusicSound.c "$work/Sources/TVMedia/"
+          cp Sources/TVMedia/include/MusicSound.h "$work/Sources/TVMedia/include/"
+          cp Tests/TVCoreTests/MusicSoundSceneTests.swift "$work/Tests/TVCoreTests/"
+          cat > "$work/Package.swift" <<'SWIFT'
+          // swift-tools-version: 6.0
+          import PackageDescription
+          let package = Package(
+              name: "SoundScenesCheck",
+              platforms: [.macOS(.v15)],
+              targets: [
+                  .target(name: "TVMedia"),
+                  .target(name: "TVCore", dependencies: ["TVMedia"]),
+                  .testTarget(name: "TVCoreTests", dependencies: ["TVCore", "TVMedia"])
+              ],
+              cLanguageStandard: .gnu11
+          )
+          SWIFT
+          swift test --package-path "$work" --parallel

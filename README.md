@@ -3,6 +3,7 @@
 基于 [jo32/tvbox-silicon](https://github.com/jo32/tvbox-silicon) 的非官方独立分支。上游基线：`9f6f91f14eafc5600e1461c7affdd3a1845725e8`。
 
 - **音乐设置 → 播放器样式**：玻璃和录音室是本分支内置的原生样式，无需登录，也不计试用次数。官方账号的 Pro 状态、签名权益验证和官方版不变。
+- **音乐 → 设置 → 声音 → 场景音效**：一键应用黑胶暖声、HiFi 现场感或纯净人声，也可以从正在播放的「声音」菜单进入。场景使用已有均衡器与音效，不加唱片底噪或现场混响，也不代表无损音质；可恢复启用前的声音设置。HLS 音频流不支持这些处理。
 - 本分支使用独立的应用标识和本地存储命名空间，不从官方版导入旧偏好。内置官方自动更新已关闭。请从本仓库的 Actions 下载自用构建，不要用下方上游链接当作本版下载。
 - 当前 Actions 只构建 iPhone/iPad 的 **ARM64 未签名 IPA**。不能直接安装，需使用自己的 Apple 配置签名；小组件等能力也取决于你的签名与权限配置。不会自动重打 macOS、Windows 或 Apple TV 产物。
 - iOS 自用构建包含上游固定版本的 AetherEngine 与原有 Dolby Vision Profile 7 完整增强层（FEL）支持。开关需 iOS 17.4+ 和设备支持 HEVC 硬件解码才出现。打包检查会核对 AetherEngine 框架、Java/Python/Node.js 运行时和小组件；不包含上游私有脚本密钥或官方签名凭据。FEL 组件的许可说明见 [Vendor/Aether/UPSTREAM.md](Vendor/Aether/UPSTREAM.md)。

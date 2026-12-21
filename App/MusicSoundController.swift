@@ -187,6 +187,21 @@ import TVCore
 
     // MARK: - The equalizer
 
+    func chooseScene(_ scene: MusicSoundScene) {
+        var next = settings
+        next.applyScene(scene)
+        settings = next
+    }
+
+    func restoreBeforeScene() {
+        var next = settings
+        guard next.restoreBeforeScene() else { return }
+        if let id = next.preset, !(MusicSoundPreset.presets + customPresets).contains(where: { $0.id == id }) {
+            next.preset = nil // A saved preset can have been deleted while a scene was active.
+        }
+        settings = next
+    }
+
     func choose(_ preset: MusicSoundPreset) {
         var next = settings
         next.curve = preset.curve

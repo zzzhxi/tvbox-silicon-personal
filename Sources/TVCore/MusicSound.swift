@@ -58,6 +58,38 @@ public struct MusicSoundPreset: Codable, Hashable, Sendable, Identifiable {
     public static let customLimit = 30
 }
 
+/// A one-tap combination of the existing EQ and stereo effects, with no new audio processor.
+public enum MusicSoundScene: String, CaseIterable, Sendable, Identifiable {
+    case vinyl, live, cleanVocal
+
+    public var id: Self { self }
+
+    fileprivate var tone: MusicSceneTone {
+        switch self {
+        case .vinyl:
+            return MusicSceneTone(equalizer: true, curve: .init(bands: [-1, 1, 2.5, 2, 1, 0, -0.5, -1.5, -3, -4.5]),
+                                  preset: nil, bass: 0.12, vocal: 0, crossfeed: 0, width: 0.88)
+        case .live:
+            return MusicSceneTone(equalizer: true, curve: .init(bands: [0, 1, 1, 0, -0.5, 0, 1, 1.5, 1, 0]),
+                                  preset: nil, bass: 0, vocal: 0, crossfeed: 0, width: 1.32)
+        case .cleanVocal:
+            return MusicSceneTone(equalizer: true, curve: .init(bands: [-4, -3, -2.5, -1, 0.5, 2, 2.5, 1.5, 0, -0.5]),
+                                  preset: nil, bass: 0, vocal: 0.40, crossfeed: 0, width: 0.95)
+        }
+    }
+}
+
+/// Only the fields a scene replaces. Leveling and crossfade remain independent.
+fileprivate struct MusicSceneTone: Codable, Equatable, Sendable {
+    var equalizer: Bool
+    var curve: MusicEqualizerCurve
+    var preset: String?
+    var bass: Double
+    var vocal: Double
+    var crossfeed: Double
+    var width: Double
+}
+
 /// How music should sound: the equalizer, effects, volume levelling and crossfade. Everything is off by default; off,
 /// the player puts no tap on any song.
 public struct MusicSoundSettings: Codable, Equatable, Sendable {
@@ -74,6 +106,7 @@ public struct MusicSoundSettings: Codable, Equatable, Sendable {
     public var levelling = false
     public var crossfade = false
     public var crossfadeSeconds = 6.0
+    private var toneBeforeScene: MusicSceneTone?
 
     public init() {}
 
@@ -82,6 +115,41 @@ public struct MusicSoundSettings: Codable, Equatable, Sendable {
     public var processes: Bool { equalizer || effectsOn || levelling || crossfade }
     /// Whether what the processor does changes the sound (beyond the crossfade's fades and levelling).
     public var shapes: Bool { (equalizer && !curve.isFlat) || effectsOn }
+
+    private var sceneTone: MusicSceneTone {
+        MusicSceneTone(equalizer: equalizer, curve: curve, preset: preset, bass: bass,
+                       vocal: vocal, crossfeed: crossfeed, width: width)
+    }
+
+    /// No checkmark after the listener manually adjusts the tone; the original is still restorable.
+    public var activeScene: MusicSoundScene? {
+        guard toneBeforeScene != nil else { return nil }
+        return MusicSoundScene.allCases.first { $0.tone == sceneTone }
+    }
+
+    public var canRestoreBeforeScene: Bool { toneBeforeScene != nil }
+
+    public mutating func applyScene(_ scene: MusicSoundScene) {
+        if toneBeforeScene == nil { toneBeforeScene = sceneTone }
+        applyTone(scene.tone)
+    }
+
+    @discardableResult public mutating func restoreBeforeScene() -> Bool {
+        guard let toneBeforeScene else { return false }
+        applyTone(toneBeforeScene)
+        self.toneBeforeScene = nil
+        return true
+    }
+
+    private mutating func applyTone(_ tone: MusicSceneTone) {
+        equalizer = tone.equalizer
+        curve = MusicEqualizerCurve(bands: tone.curve.bands, preamp: tone.curve.preamp)
+        preset = tone.preset
+        bass = min(1, max(0, tone.bass))
+        vocal = min(1, max(0, tone.vocal))
+        crossfeed = min(1, max(0, tone.crossfeed))
+        width = min(2, max(0, tone.width))
+    }
 
     public static let crossfadeRange = 1.0...12.0
 
@@ -97,6 +165,7 @@ public struct MusicSoundSettings: Codable, Equatable, Sendable {
         width = min(2, max(0, try values.decodeIfPresent(Double.self, forKey: .width) ?? 1))
         levelling = try values.decodeIfPresent(Bool.self, forKey: .levelling) ?? false
         crossfade = try values.decodeIfPresent(Bool.self, forKey: .crossfade) ?? false
+        toneBeforeScene = try? values.decode(MusicSceneTone.self, forKey: .toneBeforeScene)
         crossfadeSeconds = min(Self.crossfadeRange.upperBound, max(Self.crossfadeRange.lowerBound,
                                try values.decodeIfPresent(Double.self, forKey: .crossfadeSeconds) ?? 6))
     }
