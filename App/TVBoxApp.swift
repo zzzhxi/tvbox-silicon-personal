@@ -27,6 +27,9 @@ import TVCore
     @State private var pluginSourceLink: LivePluginSourceLink?
     #endif
     init() {
+        // First: an Apple TV whose preferences a live plugin's channel list made too big stopped at every launch, at the
+        // first save of anything (#8059, #8064).
+        LivePluginStorage.moveLongValuesAtLaunch()
         #if os(macOS)
         // Use thin overlay scrollers app-wide. With "Show scroll bars: Always" or a mouse attached,
         // AppKit otherwise draws wide legacy scrollers that crowd poster grids and the episode rail.
@@ -746,13 +749,19 @@ struct MacPlaybackMenu: View {
     private static var pending: Task<Void, Never>?
 
     static func enteredBackground(playing: Bool) {
-        guard !playing, task == .invalid, EmbeddedJarHost.available else { return }
+        guard !playing, task == .invalid, EmbeddedJarHost.available || EmbeddedNodeHost.available || EmbeddedPythonHost.available else { return }
         let id = UIApplication.shared.beginBackgroundTask(withName: "Release plugin memory") { end(nil) }
         guard id != .invalid else { return }
         task = id
         pending = Task {
             try? await Task.sleep(for: delay)
             if !Task.isCancelled { await Task.detached(priority: .utility) { EmbeddedJarHost.releaseIdle() }.value }
+            // CatPawOpen bundles: each runs in a worker with its own heap, and devices of 5 GB or more keep any number.
+            if !Task.isCancelled { await EmbeddedNodeHost.shared.releaseIdle() }
+            // Comic sources: a QuickJS runtime each, on its own large-stack thread (#8116).
+            if !Task.isCancelled { await MangaRuntime.shared.releaseIdle() }
+            // Python sources: one interpreter, where each source keeps its spider and the last response its proxy sent.
+            if !Task.isCancelled { await EmbeddedPythonHost.shared.releaseIdle() }
             end(id)
         }
     }

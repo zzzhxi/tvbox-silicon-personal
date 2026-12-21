@@ -230,7 +230,8 @@ struct StorageUsage: Sendable, Equatable {
         if LocalCacheFiles.clears(path) { return .cache }
         if ["/io.github.zzzhxi.yingxiapersonal/Manga", "/io.github.zzzhxi.yingxiapersonal/Novel"].contains(where: path.contains) { return .reading }
         if ["/io.github.zzzhxi.yingxiapersonal/Embedded", "/io.github.zzzhxi.yingxiapersonal/JarHost", "/io.github.zzzhxi.yingxiapersonal/PluginDownloads",
-            "/io.github.zzzhxi.yingxiapersonal/LXSources", "/io.github.zzzhxi.yingxiapersonal/MusicExtensions"].contains(where: path.contains) { return .plugins }
+            "/io.github.zzzhxi.yingxiapersonal/LXSources", "/io.github.zzzhxi.yingxiapersonal/MusicExtensions",
+            "/io.github.zzzhxi.yingxiapersonal/Scripts"].contains(where: path.contains) { return .plugins }
         // The rest of Caches and tmp: Clear Local Cache never touches it (`LocalCacheFiles`).
         return .other
     }

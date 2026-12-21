@@ -52,6 +52,9 @@ struct NovelView: View {
                     .padding(.vertical, Layout.gutter)
                     .frame(maxWidth: Layout.maxWidth).frame(maxWidth: .infinity)
                 }
+                #if !os(tvOS)
+                .scrollDismissesKeyboard(.interactively)
+                #endif
             }
         }
         .background { Backdrop() }
@@ -60,7 +63,7 @@ struct NovelView: View {
         #if !os(tvOS)
         .toolbar {
             ToolbarItemGroup {
-                Button { showingSettings = true } label: { MenuIcon.image("gearshape").foregroundStyle(.primary) }
+                Button { showingSettings = true } label: { MenuIcon.toolbarImage("gearshape").foregroundStyle(.primary) }
                     .accessibilityLabel(L10n.text("Settings"))
                     .accessibilityIdentifier("novel.settings")
                 Button { importing = true } label: { Image(systemName: "square.and.arrow.down") }
@@ -200,6 +203,7 @@ struct NovelExploreBrowse: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Layout.headerSpacing) {
             header
+            Group {
             if !submitted.isEmpty {
                 NovelBookGrid(id: source.key + "search:" + submitted) { page in
                     try await NovelBooks.shared.search(source.key, keyword: submitted, page: page)
@@ -219,10 +223,16 @@ struct NovelExploreBrowse: View {
             } else {
                 EmptyResults(symbol: "magnifyingglass", title: L10n.text("Search Books"), message: L10n.text("This source has no explore lists. Search it instead."))
             }
+            }
+            #if !os(tvOS)
+            // Tapping the lists or results puts the keyboard away without eating the tap:
+            // category chips and books still receive it (simultaneous, not exclusive).
+            .simultaneousGesture(TapGesture().onEnded { if searchFocused { searchFocused = false } })
+            #endif
         }
         .task(id: revision) { if loadedRevision != revision { await load() } }
         // Picking a category leaves the search and shows that list again.
-        .onChange(of: selected) { _, _ in query = ""; submitted = "" }
+        .onChange(of: selected) { _, _ in query = ""; submitted = ""; searchFocused = false }
         #if os(tvOS)
         // The tvOS keyboard has no return key that submits: search as the text settles.
         .task(id: query) {
@@ -235,6 +245,10 @@ struct NovelExploreBrowse: View {
     private func submitSearch() {
         let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
         submitted = keyword
+        #if !os(tvOS)
+        // Results replace the lists below; the keyboard would cover them.
+        searchFocused = false
+        #endif
     }
 
     /// A compact field at the explore header: about two characters wide until it is focused or
@@ -243,7 +257,7 @@ struct NovelExploreBrowse: View {
     @ViewBuilder private var searchField: some View {
         if source.searchable {
             HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).allowsHitTesting(false)
                 TextField(L10n.text("Search"), text: $query)
                     .textFieldStyle(.plain)
                     .autocorrectionDisabled()
@@ -269,8 +283,11 @@ struct NovelExploreBrowse: View {
             // GlassKit's glassOrFill isn't built for tvOS; the field keeps the flat fill there.
             .background(Color.primary.opacity(0.06), in: Capsule())
             #else
-            .frame(width: searchFocused || !query.isEmpty ? 240 : 76, height: SourceStrip.controlSize)
-            .glassOrFill(.regular.interactive(), Color.primary.opacity(0.06), in: Capsule())
+            .frame(width: searchFocused || !query.isEmpty ? 240 : 96, height: SourceStrip.controlSize)
+            .glassOrFill(.regular, Color.primary.opacity(0.06), in: Capsule())
+            // The whole capsule focuses the field. Not on Apple TV: there the field takes the remote's press itself.
+            .contentShape(Capsule())
+            .onTapGesture { searchFocused = true }
             #endif
             .animation(.easeInOut(duration: 0.2), value: searchFocused)
             .animation(.easeInOut(duration: 0.2), value: query.isEmpty)
@@ -418,6 +435,7 @@ struct NovelExploreSourcePicker: View {
                                 Spacer()
                                 if item.key == current { Image(systemName: "checkmark").foregroundStyle(Brand.accent) }
                             }
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -849,6 +867,9 @@ private struct NovelReaderSettingsSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                #if os(iOS)
+                // The reader curls on iPhone and iPad only, as its own picker already gates; offering Curl on the
+                // Mac was a dead control that looked broken (#8138).
                 if store.pageTurn == .pages {
                     Section(L10n.text("Page Turn")) {
                         Picker(L10n.text("Page Turn"), selection: $store.curl) {
@@ -857,6 +878,7 @@ private struct NovelReaderSettingsSheet: View {
                         }
                     }
                 }
+                #endif
                 Section {
                     Button(L10n.text("Reset"), role: .destructive) { confirmingReset = true }
                         .accessibilityIdentifier("novel.settings.reset")

@@ -63,7 +63,7 @@ struct SourceFolderMenu: View {
         // Apple TV's menus don't nest: one row per group.
         items(current)
         #else
-        Menu { items(current) } label: { Label(L10n.text("Move to Group"), menuIcon: "folder") }
+        Menu { items(current) } label: { Label(L10n.text("Add to Group"), menuIcon: "folder") }
             .accessibilityIdentifier("source.group." + site.key)
         #endif
     }
@@ -127,7 +127,9 @@ struct SourceFolderPicker: View {
     /// stay out: they belong to Recommended while their subscription is on, under a different key.
     private var groups: [SourceGroup] {
         guard let target = store.sourceFolders.folder(id: folder.id) else { return [] }
-        let alreadyIn = Set(target.keys)
+        let alreadyIn = store.sourceFolderKeys(target.id)
+        // Once per group, not once overall: a source in another of the viewer's groups is in its subscription's too, and
+        // both list it (owner, 12-20). Picking it in either picks the same key.
         var seen = Set<String>()
         func keep(_ site: Site) -> Bool {
             let key = key(site)
@@ -135,9 +137,11 @@ struct SourceFolderPicker: View {
         }
         var groups = store.sourceGroups(includeHidden: false).compactMap { group -> SourceGroup? in
             var group = group
+            seen = []
             group.sites = group.sites.filter(keep)
             return group.sites.isEmpty ? nil : group
         }
+        seen = []
         for entry in store.subscriptions where !entry.enabled {
             guard let document = store.documents[entry.address] else { continue }
             let sites = document.sites.compactMap { site -> Site? in
