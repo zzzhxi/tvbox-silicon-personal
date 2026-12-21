@@ -51,7 +51,7 @@ static double tone(const float *b, int channels, int start, int n, int rate, int
 }
 
 static void off_and_silence(void) {
-    const int sample_rate = 48000, n = 4096;
+    enum { sample_rate = 48000, n = 4096 };
     float a[n * 2], b[n * 2];
     for (int i = 0; i < n * 2; i++) a[i] = b[i] = (float)(0.4 * sin(i * 0.07));
     YXSoundParams p = parameters();
