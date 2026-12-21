@@ -162,9 +162,9 @@ private extension MusicSoundScene {
 
     var detail: String {
         switch self {
-        case .vinyl: L10n.personalSoundScene("Warm mids and softer highs, without record noise.")
-        case .live: L10n.personalSoundScene("A wider stereo image, without added reverb.")
-        case .cleanVocal: L10n.personalSoundScene("Brings voices forward and tames low-end rumble.")
+        case .vinyl: L10n.personalSoundScene("Gentle analog saturation and softer highs; no added crackle.")
+        case .live: L10n.personalSoundScene("Adds a short room tail and stereo reflections.")
+        case .cleanVocal: L10n.personalSoundScene("Focuses centered voices and softens sharp consonants; not vocal isolation.")
         }
     }
 }
@@ -179,7 +179,7 @@ struct MusicSoundForm: View {
         Form {
             Section {
                 ForEach(MusicSoundScene.allCases) { scene in
-                    let selected = sound.settings.activeScene == scene
+                    let selected = sound.settings.sceneProcessor == scene
                     Button { sound.chooseScene(scene) } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 3) {
@@ -203,7 +203,7 @@ struct MusicSoundForm: View {
             } header: {
                 Text(L10n.personalSoundScene("Sound Scenes"))
             } footer: {
-                Text(L10n.personalSoundScene("Scenes change EQ and effects, not volume leveling or crossfade."))
+                Text(L10n.personalSoundScene("Scenes keep processing if you fine-tune the EQ. Restore to turn off the scene."))
             }
             Section {
                 Toggle(L10n.text("Equalizer"), isOn: binding(\.equalizer)).settingsSwitch()

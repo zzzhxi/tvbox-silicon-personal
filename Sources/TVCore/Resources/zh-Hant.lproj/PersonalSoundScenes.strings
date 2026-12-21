@@ -3,7 +3,7 @@
 "Hi-Fi Live" = "HiFi 現場感";
 "Clean Vocals" = "純淨人聲";
 "Restore Previous Sound" = "還原原本的聲音設定";
-"Warm mids and softer highs, without record noise." = "中頻更暖、高頻更柔和，不加入唱片底噪。";
-"A wider stereo image, without added reverb." = "拉寬立體聲，營造現場感，不加入殘響。";
-"Brings voices forward and tames low-end rumble." = "突顯人聲，減輕低頻轟鳴。";
-"Scenes change EQ and effects, not volume leveling or crossfade." = "場景只調整等化器和效果，不改變音量平衡或淡入淡出。";
+"Gentle analog saturation and softer highs; no added crackle." = "加入柔和的類比飽和並柔化高頻，不添加唱片雜訊。";
+"Adds a short room tail and stereo reflections." = "加入短殘響與立體聲反射，模擬室內現場。";
+"Focuses centered voices and softens sharp consonants; not vocal isolation." = "突顯中置人聲、減輕尖銳齒音；不是人聲分離。";
+"Scenes keep processing if you fine-tune the EQ. Restore to turn off the scene." = "微調等化器不會關閉場景處理；點「恢復原本的聲音設定」退出。";

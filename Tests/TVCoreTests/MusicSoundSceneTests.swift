@@ -37,7 +37,7 @@ import TVMedia
     #expect(settings.levelling && settings.crossfadeSeconds == 4)
     settings.vocal = 0.2
     settings.crossfade = true
-    #expect(settings.activeScene == nil)
+    #expect(settings.activeScene == nil && settings.sceneProcessor == .live)
     #expect(settings.canRestoreBeforeScene)
     let restored = settings.restoreBeforeScene()
     original.crossfade = true
@@ -78,4 +78,25 @@ import TVMedia
             #expect(parameters.ceiling.isFinite && parameters.ceiling > 0)
         }
     }
+}
+
+@Test func musicSceneStagesFollowSceneAndCanBeRestored() {
+    var s = MusicSoundSettings()
+    for scene in MusicSoundScene.allCases {
+        s.applyScene(scene)
+        s.equalizer = false
+        s.bass = 0
+        s.vocal = 0
+        s.crossfeed = 0
+        s.width = 1
+        let p = MusicEqualizerDesign.parameters(s)
+        #expect(s.shapes && p.active == 1 && p.limit == 1)
+        #expect((p.scene_vinyl > 0) == (scene == .vinyl))
+        #expect((p.scene_room > 0) == (scene == .live))
+        #expect((p.scene_voice > 0) == (scene == .cleanVocal))
+    }
+    let restored = s.restoreBeforeScene()
+    #expect(restored)
+    let p = MusicEqualizerDesign.parameters(s)
+    #expect(p.active == 0 && p.scene_vinyl == 0 && p.scene_room == 0 && p.scene_voice == 0)
 }

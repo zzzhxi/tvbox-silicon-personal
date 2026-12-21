@@ -3,7 +3,7 @@
 "Hi-Fi Live" = "Hi-Fi Live";
 "Clean Vocals" = "Clean Vocals";
 "Restore Previous Sound" = "Restore Previous Sound";
-"Warm mids and softer highs, without record noise." = "Warm mids and softer highs, without record noise.";
-"A wider stereo image, without added reverb." = "A wider stereo image, without added reverb.";
-"Brings voices forward and tames low-end rumble." = "Brings voices forward and tames low-end rumble.";
-"Scenes change EQ and effects, not volume leveling or crossfade." = "Scenes change EQ and effects, not volume leveling or crossfade.";
+"Gentle analog saturation and softer highs; no added crackle." = "Gentle analog saturation and softer highs; no added crackle.";
+"Adds a short room tail and stereo reflections." = "Adds a short room tail and stereo reflections.";
+"Focuses centered voices and softens sharp consonants; not vocal isolation." = "Focuses centered voices and softens sharp consonants; not vocal isolation.";
+"Scenes keep processing if you fine-tune the EQ. Restore to turn off the scene." = "Scenes keep processing if you fine-tune the EQ. Restore to turn off the scene.";

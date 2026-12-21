@@ -58,8 +58,8 @@ public struct MusicSoundPreset: Codable, Hashable, Sendable, Identifiable {
     public static let customLimit = 30
 }
 
-/// A one-tap combination of the existing EQ and stereo effects, with no new audio processor.
-public enum MusicSoundScene: String, CaseIterable, Sendable, Identifiable {
+/// A one-tap setting spanning the EQ and real-time scene processing.
+public enum MusicSoundScene: String, Codable, CaseIterable, Sendable, Identifiable {
     case vinyl, live, cleanVocal
 
     public var id: Self { self }
@@ -71,10 +71,10 @@ public enum MusicSoundScene: String, CaseIterable, Sendable, Identifiable {
                                   preset: nil, bass: 0.12, vocal: 0, crossfeed: 0, width: 0.88)
         case .live:
             return MusicSceneTone(equalizer: true, curve: .init(bands: [0, 1, 1, 0, -0.5, 0, 1, 1.5, 1, 0]),
-                                  preset: nil, bass: 0, vocal: 0, crossfeed: 0, width: 1.32)
+                                  preset: nil, bass: 0, vocal: 0, crossfeed: 0, width: 1.12)
         case .cleanVocal:
             return MusicSceneTone(equalizer: true, curve: .init(bands: [-4, -3, -2.5, -1, 0.5, 2, 2.5, 1.5, 0, -0.5]),
-                                  preset: nil, bass: 0, vocal: 0.40, crossfeed: 0, width: 0.95)
+                                  preset: nil, bass: 0, vocal: 0.40, crossfeed: 0, width: 0.98)
         }
     }
 }
@@ -107,10 +107,12 @@ public struct MusicSoundSettings: Codable, Equatable, Sendable {
     public var crossfade = false
     public var crossfadeSeconds = 6.0
     private var toneBeforeScene: MusicSceneTone?
+    /// The dedicated processor stays on if the listener fine-tunes the scene EQ afterwards.
+    public private(set) var sceneProcessor: MusicSoundScene?
 
     public init() {}
 
-    public var effectsOn: Bool { bass > 0 || vocal > 0 || crossfeed > 0 || width != 1 }
+    public var effectsOn: Bool { bass > 0 || vocal > 0 || crossfeed > 0 || width != 1 || sceneProcessor != nil }
     /// Whether songs go through the sound processor at all.
     public var processes: Bool { equalizer || effectsOn || levelling || crossfade }
     /// Whether what the processor does changes the sound (beyond the crossfade's fades and levelling).
@@ -123,14 +125,15 @@ public struct MusicSoundSettings: Codable, Equatable, Sendable {
 
     /// No checkmark after the listener manually adjusts the tone; the original is still restorable.
     public var activeScene: MusicSoundScene? {
-        guard toneBeforeScene != nil else { return nil }
-        return MusicSoundScene.allCases.first { $0.tone == sceneTone }
+        guard let sceneProcessor, sceneProcessor.tone == sceneTone else { return nil }
+        return sceneProcessor
     }
 
     public var canRestoreBeforeScene: Bool { toneBeforeScene != nil }
 
     public mutating func applyScene(_ scene: MusicSoundScene) {
         if toneBeforeScene == nil { toneBeforeScene = sceneTone }
+        sceneProcessor = scene
         applyTone(scene.tone)
     }
 
@@ -138,6 +141,7 @@ public struct MusicSoundSettings: Codable, Equatable, Sendable {
         guard let toneBeforeScene else { return false }
         applyTone(toneBeforeScene)
         self.toneBeforeScene = nil
+        sceneProcessor = nil
         return true
     }
 
@@ -166,6 +170,7 @@ public struct MusicSoundSettings: Codable, Equatable, Sendable {
         levelling = try values.decodeIfPresent(Bool.self, forKey: .levelling) ?? false
         crossfade = try values.decodeIfPresent(Bool.self, forKey: .crossfade) ?? false
         toneBeforeScene = try? values.decode(MusicSceneTone.self, forKey: .toneBeforeScene)
+        sceneProcessor = toneBeforeScene == nil ? nil : (try? values.decode(MusicSoundScene.self, forKey: .sceneProcessor))
         crossfadeSeconds = min(Self.crossfadeRange.upperBound, max(Self.crossfadeRange.lowerBound,
                                try values.decodeIfPresent(Double.self, forKey: .crossfadeSeconds) ?? 6))
     }
@@ -279,11 +284,17 @@ public enum MusicEqualizerDesign {
         params.vocal = settings.vocal
         params.crossfeed = settings.crossfeed
         params.width = settings.width
+        switch settings.sceneProcessor {
+        case .vinyl: params.scene_vinyl = 0.62
+        case .live: params.scene_room = 0.42
+        case .cleanVocal: params.scene_voice = 0.68
+        case nil: break
+        }
         params.level_db = settings.levelling ? level : 0
         params.level_tau = levelTau
         // Automatic headroom: the shaping's highest boost comes off the input, so a boost never clips.
         let preamp = settings.equalizer ? settings.curve.preamp : 0
-        params.gain_db = preamp - max(0, peakBoost(params, rate: rate))
+        params.gain_db = preamp - max(0, peakBoost(params, rate: rate)) - 2.0 * params.scene_room
         // Peaks are held under the ceiling whenever anything could raise them.
         params.limit = (settings.shapes || preamp > 0 || params.level_db > 0) ? 1 : 0
         params.ceiling = ceiling
