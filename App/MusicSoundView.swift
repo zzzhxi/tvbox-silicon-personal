@@ -151,24 +151,6 @@ private struct MusicEqualizerLabels: View {
     }
 }
 
-private extension MusicSoundScene {
-    var title: String {
-        switch self {
-        case .vinyl: L10n.personalSoundScene("Vinyl Warmth")
-        case .live: L10n.personalSoundScene("Hi-Fi Live")
-        case .cleanVocal: L10n.personalSoundScene("Clean Vocals")
-        }
-    }
-
-    var detail: String {
-        switch self {
-        case .vinyl: L10n.personalSoundScene("Gentle analog saturation and softer highs; no added crackle.")
-        case .live: L10n.personalSoundScene("Adds a short room tail and stereo reflections.")
-        case .cleanVocal: L10n.personalSoundScene("Focuses centered voices and softens sharp consonants; not vocal isolation.")
-        }
-    }
-}
-
 struct MusicSoundForm: View {
     @State private var naming = false
     @State private var renaming = false
@@ -177,34 +159,6 @@ struct MusicSoundForm: View {
     var body: some View {
         let sound = MusicSoundController.shared
         Form {
-            Section {
-                ForEach(MusicSoundScene.allCases) { scene in
-                    let selected = sound.settings.sceneProcessor == scene
-                    Button { sound.chooseScene(scene) } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(scene.title).foregroundStyle(.primary)
-                                Text(scene.detail).font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if selected {
-                                Image(systemName: "checkmark").accessibilityHidden(true)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                    .accessibilityIdentifier("music.sound.scene." + scene.rawValue)
-                }
-                if sound.settings.canRestoreBeforeScene {
-                    Button(L10n.personalSoundScene("Restore Previous Sound")) { sound.restoreBeforeScene() }
-                        .accessibilityIdentifier("music.sound.scene.restore")
-                }
-            } header: {
-                Text(L10n.personalSoundScene("Sound Scenes"))
-            } footer: {
-                Text(L10n.personalSoundScene("Scenes keep processing if you fine-tune the EQ. Restore to turn off the scene."))
-            }
             Section {
                 Toggle(L10n.text("Equalizer"), isOn: binding(\.equalizer)).settingsSwitch()
                     .accessibilityIdentifier("music.sound.equalizer")

@@ -54,14 +54,13 @@ public final class MusicSoundProcessor: @unchecked Sendable {
     public var level: Double { state.withLock { $0.level } }
 
     private func push() {
-        // A live setting change and a format prepare may both publish. Keep the
-        // lock-free renderer's triple buffer single-writer; process() never takes this lock.
-        state.withLock { state in
+        let current = state.withLock { state -> State in
             if state.settings.processes { state.latched = true }
-            var params = MusicEqualizerDesign.parameters(state.settings, rate: state.rate, level: state.level, levelTau: state.levelTau,
-                                                         active: state.latched)
-            yx_sound_set_params(engine, &params)
+            return state
         }
+        var params = MusicEqualizerDesign.parameters(current.settings, rate: current.rate, level: current.level, levelTau: current.levelTau,
+                                                     active: current.latched)
+        yx_sound_set_params(engine, &params)
     }
 
     /// The tap's prepare: designs for the audio's own rate before the first sample.

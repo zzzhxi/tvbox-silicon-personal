@@ -10,10 +10,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define verblib_max_sample_rate_multiplier 5
-#define VERBLIB_IMPLEMENTATION
-#include "../../Vendor/Verblib/verblib.h"
-
 #define MAXCH YX_SOUND_MAX_CHANNELS
 #define BANDS YX_SOUND_BANDS
 /// Parameters glide and coefficients are designed once per block; inside a block they are interpolated per sample.
@@ -168,15 +164,6 @@ struct YXSoundEngine {
     double width_G, width_s;
     double cross_G, cross_s[2];
 
-    // Personal scenes: no dynamic allocation on prepare, seek, or render.
-    verblib *room;
-    int room_ready, room_dirty;
-    double scene_vinyl, scene_room, scene_voice;
-    double vinyl_lp_G, vinyl_color[MAXCH];
-    double room_hp_G, room_lp_G, room_low[2], room_high[2];
-    double speech_hp_G, speech_lp_G, ess_hp_G, scene_attack, scene_release;
-    double speech_low, speech_mid, speech_high, speech_env, ess_env, voice_ref;
-
     // Fades, set from any thread.
     _Atomic double fade_out_start, fade_out_len, fade_in_len;
     double heard_from;
@@ -217,8 +204,7 @@ YXSoundEngine *yx_sound_create(void) {
     e->dq_val = calloc(LOOKAHEAD_MAX + 1, sizeof(double));
     e->dq_idx = calloc(LOOKAHEAD_MAX + 1, sizeof(long long));
     e->box = calloc(LOOKAHEAD_MAX, sizeof(double));
-    e->room = calloc(1, sizeof *e->room);
-    if (!e->delay || !e->dq_val || !e->dq_idx || !e->box || !e->room) { yx_sound_destroy(e); return NULL; }
+    if (!e->delay || !e->dq_val || !e->dq_idx || !e->box) { yx_sound_destroy(e); return NULL; }
     for (int i = 0; i < 3; i++) e->slots[i] = neutral_params();
     e->p = neutral_params();
     e->front = 0; e->back = 2;
@@ -240,7 +226,6 @@ YXSoundEngine *yx_sound_create(void) {
 
 void yx_sound_destroy(YXSoundEngine *e) {
     if (!e) return;
-    free(e->room);
     free(e->delay); free(e->dq_val); free(e->dq_idx); free(e->box);
     free(e);
 }
@@ -302,12 +287,10 @@ static void reset_limiter(YXSoundEngine *e) {
     e->box_nonunit = 0;
 }
 
-static void reset_scene_filters(YXSoundEngine *e);
-
 void yx_sound_prepare(YXSoundEngine *e, double rate, int channels) {
     if (!e) return;
     read_params(e);
-    e->rate = isfinite(rate) && rate > 0 ? rate : 44100.0;
+    e->rate = rate > 0 ? rate : 44100.0;
     e->channels = channels < 1 ? 1 : (channels > MAXCH ? MAXCH : channels);
     int la = (int)lround(0.0015 * e->rate);
     e->la = la < 1 ? 1 : (la > LOOKAHEAD_MAX ? LOOKAHEAD_MAX : la);
@@ -316,16 +299,12 @@ void yx_sound_prepare(YXSoundEngine *e, double rate, int channels) {
         for (int b = 0; b < BANDS; b++) e->band_db[b] = 0;
         e->gain_db = 0; e->level_db = 0; e->bass = 0; e->vocal = 0; e->crossfeed = 0; e->width = 1.0;
         e->mix = 0;
-        e->scene_vinyl = e->scene_room = e->scene_voice = 0;
         e->neutral_start = 0;
     } else {
         for (int b = 0; b < BANDS; b++) e->band_db[b] = e->p.band_db[b];
         e->gain_db = e->p.gain_db; e->level_db = e->p.level_db; e->bass = e->p.bass; e->vocal = e->p.vocal;
         e->crossfeed = e->p.crossfeed; e->width = e->p.width;
         e->mix = e->p.active ? 1.0 : 0.0;
-        e->scene_vinyl = e->p.scene_vinyl;
-        e->scene_room = e->p.scene_room;
-        e->scene_voice = e->p.scene_voice;
     }
     e->gain_lin = pow(10.0, (e->gain_db + e->level_db) / 20.0);
     design_bands(e);
@@ -335,26 +314,6 @@ void yx_sound_prepare(YXSoundEngine *e, double rate, int channels) {
     e->harm_out_c = svf_band_pass(BASS_HARMONIC_OUT_HZ, 0.7, e->rate);
     e->width_G = one_pole_gain(WIDTH_BASS_HZ, e->rate);
     e->cross_G = one_pole_gain(CROSSFEED_HZ, e->rate);
-    e->vinyl_lp_G = one_pole_gain(6200.0, e->rate);
-    e->room_hp_G = one_pole_gain(210.0, e->rate);
-    e->room_lp_G = one_pole_gain(5800.0, e->rate);
-    e->speech_hp_G = one_pole_gain(360.0, e->rate);
-    e->speech_lp_G = one_pole_gain(3500.0, e->rate);
-    e->ess_hp_G = one_pole_gain(5700.0, e->rate);
-    e->scene_attack = 1.0 - exp(-1.0 / (0.006 * e->rate));
-    e->scene_release = 1.0 - exp(-1.0 / (0.085 * e->rate));
-    e->room_ready = 0;
-    reset_scene_filters(e);
-    if (e->channels <= 2 && e->rate >= 22050 && e->rate <= 44100 * verblib_max_sample_rate_multiplier) {
-        e->room_ready = verblib_initialize(e->room, (unsigned long)lround(e->rate), (unsigned)e->channels);
-        if (e->room_ready) {
-            verblib_set_room_size(e->room, 0.52f);
-            verblib_set_damping(e->room, 0.55f);
-            verblib_set_width(e->room, 0.88f);
-            verblib_set_input_width(e->room, 0.70f);
-            verblib_set_wet(e->room, 1.0f);
-        }
-    }
     memset(e->band_s, 0, sizeof e->band_s);
     memset(e->bass_s, 0, sizeof e->bass_s);
     memset(e->harm_in_s, 0, sizeof e->harm_in_s);
@@ -383,122 +342,6 @@ static int glide(double *value, double target, double alpha) {
     if (fabs(target - next) < 1e-6) next = target;
     *value = next;
     return 1;
-}
-
-// MARK: - Personal scenes
-//
-// Process only the wet layer here, then use the existing song fade and limiter.
-// Separate glides allow live A/B switches without reattaching the playback tap.
-static void clear_room(verblib *room) {
-    verblib_mute(room);
-    // Upstream mute clears delay buffers, not the feedback filters' stored samples.
-    for (int i = 0; i < verblib_numcombs; i++) {
-        room->combL[i].filterstore = 0;
-        room->combR[i].filterstore = 0;
-        room->combL[i].bufidx = 0;
-        room->combR[i].bufidx = 0;
-    }
-    for (int i = 0; i < verblib_numallpasses; i++) {
-        room->allpassL[i].bufidx = 0;
-        room->allpassR[i].bufidx = 0;
-    }
-}
-
-static void reset_scene_filters(YXSoundEngine *e) {
-    memset(e->vinyl_color, 0, sizeof e->vinyl_color);
-    memset(e->room_low, 0, sizeof e->room_low);
-    memset(e->room_high, 0, sizeof e->room_high);
-    e->speech_mid = e->speech_low = e->speech_high = 0;
-    e->speech_env = e->ess_env = e->voice_ref = 0;
-    if (e->room_dirty) clear_room(e->room);
-    e->room_dirty = 0;
-}
-
-static double scene_envelope(double previous, double sample, double attack, double release) {
-    double target = fabs(sample);
-    return previous + (target > previous ? attack : release) * (target - previous);
-}
-
-static void process_scene(YXSoundEngine *e, double w[MAXCH][BLOCK], int nch, int n, double alpha) {
-    const double vinyl0 = e->scene_vinyl, room0 = e->scene_room, voice0 = e->scene_voice;
-    glide(&e->scene_vinyl, e->p.scene_vinyl, alpha);
-    glide(&e->scene_room, e->p.scene_room, alpha);
-    glide(&e->scene_voice, e->p.scene_voice, alpha);
-
-    if (vinyl0 != 0 || e->scene_vinyl != 0) {
-        const double step = (e->scene_vinyl - vinyl0) / n;
-        for (int c = 0; c < nch; c++) {
-            for (int i = 0; i < n; i++) {
-                double x = w[c][i];
-                // Smooth, odd overtones and softer peaks. Unity slope at zero, no injected noise,
-                // and only the nonlinear residual is low-passed so the dry timing is unchanged.
-                double z = fmax(-4.0, fmin(4.0, 1.6 * x));
-                double saturate = (z / sqrt(1.0 + z * z)) / 1.6;
-                double color = one_pole(saturate - x, e->vinyl_lp_G, &e->vinyl_color[c]);
-                w[c][i] = x + (vinyl0 + step * (i + 1)) * color;
-            }
-            if (fabs(e->vinyl_color[c]) < 1e-20) e->vinyl_color[c] = 0;
-        }
-    } else memset(e->vinyl_color, 0, sizeof e->vinyl_color);
-
-    if (e->room_ready && nch == e->channels && (room0 != 0 || e->scene_room != 0)) {
-        const double step = (e->scene_room - room0) / n;
-        float input[2 * BLOCK], wet[2 * BLOCK];
-        for (int c = 0; c < nch; c++) {
-            for (int i = 0; i < n; i++) {
-                double x = w[c][i];
-                // Keep bass out of the room and soften the reflected treble.
-                double hp = x - one_pole(x, e->room_hp_G, &e->room_low[c]);
-                double send = one_pole(hp, e->room_lp_G, &e->room_high[c]);
-                input[nch * i + c] = (float)send;
-            }
-            if (fabs(e->room_low[c]) < 1e-20) e->room_low[c] = 0;
-            if (fabs(e->room_high[c]) < 1e-20) e->room_high[c] = 0;
-        }
-        verblib_process(e->room, input, wet, (unsigned long)n);
-        for (int c = 0; c < nch; c++)
-            for (int i = 0; i < n; i++) {
-                double blend = room0 + step * (i + 1);
-                w[c][i] = w[c][i] * (1.0 - 0.13 * blend) + blend * wet[nch * i + c];
-            }
-        e->room_dirty = 1;
-    } else if (e->room_dirty) {
-        clear_room(e->room);
-        memset(e->room_low, 0, sizeof e->room_low);
-        memset(e->room_high, 0, sizeof e->room_high);
-        e->room_dirty = 0;
-    }
-
-    if (nch <= 2 && (voice0 != 0 || e->scene_voice != 0)) {
-        const double step = (e->scene_voice - voice0) / n;
-        for (int i = 0; i < n; i++) {
-            double amount = voice0 + step * (i + 1);
-            double l = w[0][i], r = nch == 2 ? w[1][i] : l;
-            double mid = 0.5 * (l + r), side = 0.5 * (l - r);
-            double speech = one_pole(mid, e->speech_lp_G, &e->speech_mid)
-                          - one_pole(mid, e->speech_hp_G, &e->speech_low);
-            double ess = mid - one_pole(mid, e->ess_hp_G, &e->speech_high);
-            e->speech_env = scene_envelope(e->speech_env, speech, e->scene_attack, e->scene_release);
-            e->ess_env = scene_envelope(e->ess_env, ess, e->scene_attack, e->scene_release);
-            e->voice_ref = scene_envelope(e->voice_ref, mid, e->scene_attack, e->scene_release);
-            // Duck the sides in the presence of mid-band energy, not continuously. Reduce
-            // centered sibilance only when high-frequency energy exceeds the relative threshold.
-            double focus = fmin(1.0, e->speech_env / (0.045 + 0.35 * e->voice_ref));
-            double sibilant = fmin(1.0, fmax(0.0, (e->ess_env - 0.38 * e->speech_env - 0.012)
-                                                  / (0.075 + 0.45 * e->voice_ref)));
-            side *= 1.0 - 0.48 * amount * focus;
-            mid -= 0.62 * amount * sibilant * ess;
-            w[0][i] = mid + side;
-            if (nch == 2) w[1][i] = mid - side;
-        }
-        if (e->voice_ref < 1e-20) e->speech_env = e->ess_env = e->voice_ref = 0;
-        if (fabs(e->speech_mid) < 1e-20) e->speech_mid = 0;
-        if (fabs(e->speech_low) < 1e-20) e->speech_low = 0;
-        if (fabs(e->speech_high) < 1e-20) e->speech_high = 0;
-    } else {
-        e->speech_mid = e->speech_low = e->speech_high = 0;
-        e->speech_env = e->ess_env = e->voice_ref = 0;
-    }
 }
 
 static double fade_gain(YXSoundEngine *e, double t, double out_start, double out_len, double in_len) {
@@ -711,7 +554,6 @@ static void process_block(YXSoundEngine *e, float **ch, const int *st, int nch, 
     } else {
         e->cross_s[0] = 0; e->cross_s[1] = 0;
     }
-    process_scene(e, w, nch, n, alpha);
     // The crossfade's fades.
     if (fade_before != 1.0 || fade_after != 1.0) {
         double step = (fade_after - fade_before) / n;
@@ -733,11 +575,7 @@ static void process_block(YXSoundEngine *e, float **ch, const int *st, int nch, 
             ch[c][(size_t)(off + i) * st[c]] = (float)y;
         }
     }
-    if (e->mix == 0 && !e->p.active) {
-        reset_limiter(e);
-        reset_scene_filters(e);
-        e->scene_vinyl = e->scene_room = e->scene_voice = 0;
-    }
+    if (e->mix == 0 && !e->p.active) reset_limiter(e);
 }
 
 void yx_sound_process(YXSoundEngine *e, AudioBufferList *list, int frames, double start) {
@@ -755,10 +593,7 @@ void yx_sound_process(YXSoundEngine *e, AudioBufferList *list, int frames, doubl
     read_params(e);
     if (!isfinite(start)) start = isnan(e->expected) ? 0 : e->expected;
     // A seek: what was quiet before says nothing now.
-    if (!isnan(e->expected) && fabs(start - e->expected) > 0.05) {
-        e->quiet_local = NAN;
-        if (e->room_dirty || e->scene_vinyl != 0 || e->scene_voice != 0) reset_scene_filters(e);
-    }
+    if (!isnan(e->expected) && fabs(start - e->expected) > 0.05) e->quiet_local = NAN;
     e->expected = start + frames / e->rate;
     double out_start = atomic_load(&e->fade_out_start), out_len = atomic_load(&e->fade_out_len);
     double in_len = atomic_load(&e->fade_in_len);

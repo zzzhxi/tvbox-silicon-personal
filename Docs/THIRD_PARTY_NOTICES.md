@@ -2,10 +2,6 @@
 
 Yingxia's original code is licensed under GPL-3.0-only; see the root [LICENSE](../LICENSE). This project license does not replace or relicense third-party components. Their existing license texts, copyright notices, and redistribution requirements continue to apply.
 
-## Music Sound Scenes (Personal edition)
-
-[verblib](https://github.com/blastbay/verblib/tree/362615009de136c1daf4acaddc5015e72370c6b4) by Philip Bennefall is used for the Hi-Fi Live room effect, under its MIT No Attribution option. It is based on Freeverb by Jezar at Dreampoint. The unchanged header, upstream record and full license are in [Vendor/Verblib](../Vendor/Verblib). The app bundles its notice in `App/Resources/ThirdPartyNotices.txt`.
-
 ## Shared DEX interpreter
 
 [DexLoom](https://github.com/speedyfriend433/DexLoom) is distributed under the MIT License. The vendored license and version record are retained in `Vendor/DexRuntime/`. The app includes its license text in `App/Resources/ThirdPartyNotices.txt`.

@@ -1,9 +1,0 @@
-"Sound Scenes" = "場景音效";
-"Vinyl Warmth" = "黑膠暖聲";
-"Hi-Fi Live" = "HiFi 現場感";
-"Clean Vocals" = "純淨人聲";
-"Restore Previous Sound" = "還原原本的聲音設定";
-"Gentle analog saturation and softer highs; no added crackle." = "加入柔和的類比飽和並柔化高頻，不添加唱片雜訊。";
-"Adds a short room tail and stereo reflections." = "加入短殘響與立體聲反射，模擬室內現場。";
-"Focuses centered voices and softens sharp consonants; not vocal isolation." = "突顯中置人聲、減輕尖銳齒音；不是人聲分離。";
-"Scenes keep processing if you fine-tune the EQ. Restore to turn off the scene." = "微調等化器不會關閉場景處理；點「恢復原本的聲音設定」退出。";

@@ -35,10 +35,6 @@ typedef struct YXSoundParams {
     double crossfeed;
     /// 0...2; 1 is the recording's own width.
     double width;
-    /// Independent real-time scene stages, 0...1; zero leaves the original sound path unchanged.
-    double scene_vinyl;
-    double scene_room;
-    double scene_voice;
     /// Nonzero: peaks are held under `ceiling` (linear).
     int limit;
     double ceiling;
