@@ -41,11 +41,12 @@ public enum RowOrder {
 /// Watch Now's rows in the viewer's order, the sources whose home rows it shows (#3808), and the sections switched off.
 /// Kept with the profile's playback settings, as pinned sources are; the order is synced the same way.
 @MainActor @Observable public final class WatchNowLayout {
-    public static let sourcePrefix = "source:"
+    nonisolated public static let sourcePrefix = "source:"
     static let key = "watchNowLayout.v1"
     static let hiddenKey = "watchNowLayout.hidden.v1"
     /// Each section's switch was one setting for the whole app, `homeShows.<section>`, before it was the profile's.
     public static let legacySwitchPrefix = "homeShows."
+    public let categoryRows = WatchNowRows()
     private var saved: [String]
     /// The sections switched off, by id.
     private var hidden: [String]
@@ -58,8 +59,10 @@ public enum RowOrder {
     /// `legacy` holds the app-wide switches of older builds (`defaults` itself when nil).
     public init(defaults: UserDefaults = .standard, legacy: UserDefaults? = nil) {
         self.defaults = defaults
-        saved = defaults.stringArray(forKey: Self.key) ?? []
+        let original = defaults.stringArray(forKey: Self.key) ?? []
+        saved = Self.normalized(original)
         hidden = Self.hiddenSections(defaults, legacy: legacy ?? defaults)
+        if saved != original { defaults.set(saved, forKey: Self.key) }
     }
 
     /// The profile's switched-off sections. The first read in a profile copies the app-wide switches it had before,
@@ -90,23 +93,132 @@ public enum RowOrder {
     }
 
     /// A source's row, as saved: subscription-qualified like a pin, so it survives imports.
-    public static func row(_ site: Site, origin: URL) -> String {
-        sourcePrefix + EpisodeSkipSettings.scope(origin: site.origin(or: origin), source: site.sourceKey, video: "")
+    public nonisolated static func row(_ site: Site, origin: URL) -> String {
+        sourceRow(origin: site.origin(or: origin).absoluteString, key: site.sourceKey)
     }
-    public static func isSource(_ row: String) -> Bool { row.hasPrefix(sourcePrefix) }
 
-    /// Every row in order: the sections (`sections`, in their default order) and the sources added.
-    public func rows(sections: [String]) -> [String] { RowOrder.arrange(saved, defaults: sections, keeps: Self.isSource) }
+    /// The sources `rows` show, by their source row. Only sources with a key some row names have theirs worked out: doing
+    /// it for every source of a large subscription, on every draw of the page, held the app for seconds.
+    public nonisolated static func sites(for rows: [String], among sites: @autoclosure () -> [Site], origin: URL) -> [String: Site] {
+        let keys = Set(rows.compactMap { isSource($0) ? sourceParts($0)?[1] : parseCustom($0)?.sourceKey })
+        guard !keys.isEmpty else { return [:] }
+        return Dictionary(sites().filter { keys.contains($0.sourceKey) }.map { (row($0, origin: origin), $0) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private nonisolated static func subscriptionID(_ address: String) -> String {
+        if address.count == 64 && address.allSatisfy(\.isHexDigit) { return address }
+        return PluginChecksum.sha256(Data(address.utf8))
+    }
+
+    private nonisolated static func sourceRow(origin: String, key: String) -> String {
+        sourcePrefix + String(decoding: try! JSONEncoder().encode([subscriptionID(origin), key, ""]), as: UTF8.self)
+    }
+
+    /// Migrate both kinds of saved rows, including removed rows still in the sync ledger.
+    public nonisolated static func migratedID(_ row: String) -> String? {
+        if row.hasPrefix(customPrefix) { return parseCustom(row).map(customRow) }
+        guard row.hasPrefix(sourcePrefix) else { return row }
+        guard let parts = sourceParts(row) else { return nil }
+        return sourceRow(origin: parts[0], key: parts[1])
+    }
+
+    private nonisolated static func sourceParts(_ row: String) -> [String]? {
+        guard let parts = try? JSONDecoder().decode([String].self, from: Data(row.dropFirst(sourcePrefix.count).utf8)),
+              parts.count == 3 else { return nil }
+        return parts
+    }
+
+    nonisolated static func normalized(_ rows: [String]) -> [String] {
+        var seen = Set<String>()
+        return rows.compactMap(migratedID).filter { seen.insert(identity($0)).inserted }
+    }
+
+    /// A category's name may change without its ID changing.
+    nonisolated static func identity(_ row: String) -> String {
+        guard let custom = parseCustom(row) else { return row }
+        return customPrefix + String(decoding: try! JSONEncoder().encode([custom.origin, custom.sourceKey, custom.kind.rawValue, custom.value]), as: UTF8.self)
+    }
+    public nonisolated static func isSource(_ row: String) -> Bool { row.hasPrefix(sourcePrefix) }
+
+    /// A row the viewer named: one source's category, or one source searched for a word, under a title of its own.
+    /// Many titled rows bound to one source make a home page of the viewer's own (#4900); kept in the same saved
+    /// order as the sections and source rows, so it reorders, hides and syncs with them.
+    public struct CustomRow: Equatable, Sendable {
+        public enum Kind: String, Sendable { case category, search }
+        public let origin: String
+        public let sourceKey: String
+        public let kind: Kind
+        /// The category's id, or the word searched for.
+        public let value: String
+        public let title: String
+        public init(origin: String, sourceKey: String, kind: Kind, value: String, title: String) {
+            self.origin = WatchNowLayout.subscriptionID(origin); self.sourceKey = sourceKey; self.kind = kind; self.value = value; self.title = title
+        }
+        /// The source row this row's source would have, for looking the source up among the subscription's.
+        public var sourceRow: String {
+            WatchNowLayout.sourceRow(origin: origin, key: sourceKey)
+        }
+    }
+    nonisolated public static let customPrefix = "custom:"
+    public nonisolated static func isCustom(_ row: String) -> Bool { row.hasPrefix(customPrefix) }
+    /// A custom row as saved: JSON, as a source row's scope is, so titles and ids with delimiters cannot collide.
+    public static func customRow(_ site: Site, origin: URL, kind: CustomRow.Kind, value: String, title: String) -> String {
+        customRow(CustomRow(origin: site.origin(or: origin).absoluteString, sourceKey: site.sourceKey,
+                            kind: kind, value: value, title: title))
+    }
+    nonisolated public static func customRow(_ custom: CustomRow) -> String {
+        let parts = [custom.origin, custom.sourceKey, custom.kind.rawValue, custom.value, custom.title]
+        return customPrefix + String(data: try! JSONEncoder().encode(parts), encoding: .utf8)!
+    }
+    /// Only categories can load automatically. A synced search must never issue a query on opening Watch Now.
+    public nonisolated static func parseCustom(_ row: String) -> CustomRow? {
+        guard isCustom(row),
+              let parts = try? JSONDecoder().decode([String].self, from: Data(row.dropFirst(customPrefix.count).utf8)),
+              parts.count == 5, let kind = CustomRow.Kind(rawValue: parts[2]), kind == .category,
+              !parts[3].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return CustomRow(origin: parts[0], sourceKey: parts[1], kind: kind, value: parts[3], title: parts[4])
+    }
+
+    /// Every row in order: the sections (`sections`, in their default order) and the rows added.
+    public func rows(sections: [String]) -> [String] {
+        RowOrder.arrange(saved, defaults: sections, keeps: { Self.isSource($0) || Self.isCustom($0) })
+    }
     /// The sources added, in order.
     public var sourceRows: [String] { saved.filter(Self.isSource) }
+    /// The custom rows added, in order.
+    public var customRows: [String] { saved.filter { Self.parseCustom($0) != nil } }
     public func contains(_ site: Site, origin: URL) -> Bool { saved.contains(Self.row(site, origin: origin)) }
+    public func containsCustom(_ row: String) -> Bool {
+        let id = Self.identity(row)
+        return saved.contains { Self.identity($0) == id }
+    }
+
+    public func refreshTitles(_ categories: [Category], site: Site, origin: URL) {
+        let source = Self.row(site, origin: origin)
+        let names = Dictionary(categories.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        save(saved.map { row in
+            guard let custom = Self.parseCustom(row), custom.sourceRow == source, let name = names[custom.value] else { return row }
+            return Self.customRow(site, origin: origin, kind: .category, value: custom.value, title: name)
+        })
+    }
+
+    /// Adds custom rows after the rows already there, skipping ones already shown; answers how many were added.
+    @discardableResult public func addCustom(_ rows: [String], sections: [String]) -> Int {
+        var seen = Set(saved.map(Self.identity))
+        let added = rows.filter { Self.parseCustom($0) != nil && seen.insert(Self.identity($0)).inserted }
+        if !added.isEmpty { save(self.rows(sections: sections) + added) }
+        return added.count
+    }
 
     /// Adds the source's row after the rows already there, or takes it away.
     public func toggle(_ site: Site, origin: URL, sections: [String]) {
         let row = Self.row(site, origin: origin)
         if saved.contains(row) { remove(row) } else { save(rows(sections: sections) + [row]) }
     }
-    public func remove(_ row: String) { save(saved.filter { $0 != row }) }
+    public func remove(_ row: String) {
+        let id = Self.identity(row)
+        save(saved.filter { Self.identity($0) != id })
+    }
     /// Saves `rows` as the order, as the editor shows it.
     public func reorder(_ rows: [String]) { save(rows) }
 
@@ -114,9 +226,15 @@ public enum RowOrder {
     public func moveOrigin(from old: URL, to new: URL) {
         var seen = Set<String>()
         let moved = saved.map { row -> String in
-            guard Self.isSource(row) else { return row }
-            let scope = String(row.dropFirst(Self.sourcePrefix.count))
-            return EpisodeSkipSettings.rescope(scope, from: old, to: new).map { Self.sourcePrefix + $0 } ?? row
+            if Self.isSource(row) {
+                guard let parts = Self.sourceParts(row), parts[0] == Self.subscriptionID(old.absoluteString) else { return row }
+                return Self.sourceRow(origin: new.absoluteString, key: parts[1])
+            }
+            if let custom = Self.parseCustom(row), custom.origin == Self.subscriptionID(old.absoluteString) {
+                return Self.customRow(CustomRow(origin: new.absoluteString, sourceKey: custom.sourceKey,
+                                                kind: custom.kind, value: custom.value, title: custom.title))
+            }
+            return row
         }.filter { seen.insert($0).inserted }
         save(moved)
     }
@@ -125,6 +243,7 @@ public enum RowOrder {
     public var savedKeys: [String] { saved }
     /// The order merged with other devices'.
     public func adopt(_ keys: [String]) {
+        let keys = Self.normalized(keys)
         guard keys != saved else { return }
         saved = keys
         defaults.set(keys, forKey: Self.key)
@@ -132,10 +251,68 @@ public enum RowOrder {
     }
 
     private func save(_ rows: [String]) {
+        let rows = Self.normalized(rows)
         guard rows != saved else { return }
         saved = rows
         defaults.set(rows, forKey: Self.key)
         revision += 1
         onChange?()
+    }
+}
+
+/// Watch Now's category rows, kept until the profile changes. A row older than ten minutes loads again when it comes on
+/// screen, showing the old covers until the new ones arrive; a load runs to the end even if the row scrolls away. Apple TV and iPhone share it.
+@MainActor @Observable public final class WatchNowRows {
+    public struct Row { public var videos: [Video]; var date: Date }
+    public private(set) var rows: [String: Row] = [:]
+    @ObservationIgnored private var loading: [String: Task<Void, Never>] = [:]
+
+    /// Sync may still retain the outgoing layout after the profile closes.
+    public func close() {
+        for task in loading.values { task.cancel() }
+        loading.removeAll()
+        rows.removeAll()
+    }
+
+    public static func key(category: Category, client: CatalogClient) -> String {
+        let filters = CategoryFilter.initialChoices(category.filters)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return "\(client.origin)|\(client.site.key)|\(category.id)|" + String(decoding: try! encoder.encode(filters), as: UTF8.self)
+    }
+
+    public func load(category: Category, client: CatalogClient, force: Bool = false) {
+        let key = Self.key(category: category, client: client)
+        load(key, force: force, context: client.reportContext) {
+            let filters = CategoryFilter.initialChoices(category.filters)
+            return try await PluginQueue.retrying {
+                try await client.list(category: category.id, query: "", page: 1, filters: filters).videos
+            }
+        }
+    }
+
+    func load(_ key: String, force: Bool, context: String, fetch: @escaping @Sendable () async throws -> [Video]) {
+        if !force, let row = rows[key], Date().timeIntervalSince(row.date) < 600 { return }
+        guard loading[key] == nil else { return }
+        loading[key] = Task { [weak self] in
+            defer { if !Task.isCancelled { self?.loading[key] = nil } }
+            guard !Task.isCancelled else { return }
+            do {
+                // Rows of one plugin source start together (Discover starts four at once), and its queue turns
+                // away calls past the few it holds: wait and ask again, or the row would be gone for ten minutes.
+                let page = try await fetch()
+                guard let self, !Task.isCancelled else { return }
+                var seen = Set<String>()
+                let videos = page.filter { seen.insert($0.id).inserted }
+                if rows[key]?.videos != videos { rows[key] = Row(videos: videos, date: Date()) } else { rows[key]?.date = Date() }
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                Diagnostics.shared.failure("catalog", "watch now row \(context)", error)
+                // Keep covers already shown; a row that never loaded goes away.
+                if rows[key] == nil { rows[key] = Row(videos: [], date: Date()) }
+            }
+            guard let self else { return }
+            if rows.count > 40, let oldest = rows.min(by: { $0.value.date < $1.value.date })?.key { rows[oldest] = nil }
+        }
     }
 }

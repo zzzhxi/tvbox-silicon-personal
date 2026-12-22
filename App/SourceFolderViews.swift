@@ -84,8 +84,8 @@ struct SourceFolderMenu: View {
     }
 }
 
-/// Add Sources, Rename and Delete for a group, in its card's or chip's menu. Add Sources opens a sheet, which never
-/// settles over a pushed Apple TV page (#272): there sources move in one at a time, from their own menus.
+/// Add Sources, Rename, Move Up or Down and Delete for a group, in its card's or chip's menu. Add Sources opens a sheet,
+/// which never settles over a pushed Apple TV page (#272): there sources move in one at a time, from their own menus.
 struct SourceFolderActions: View {
     @Environment(Store.self) private var store
     let folder: SourceFolder
@@ -99,6 +99,23 @@ struct SourceFolderActions: View {
         }
         #endif
         Button { rename(folder) } label: { Label(L10n.text("Rename Group…"), menuIcon: "pencil") }
+        // Groups line up as the viewer puts them (#7545), as subscriptions do from their cards' menus; Apple TV
+        // included, as these are plain buttons.
+        let folders = store.sourceFolders.folders
+        if folders.count > 1, let index = folders.firstIndex(where: { $0.id == folder.id }) {
+            Button { withAnimation(.smooth) { store.sourceFolders.move(folder.id, by: -1) } } label: {
+                Label(L10n.text("Move Up"), menuIcon: "arrow.up")
+            }
+            .disabled(index == 0)
+            Button { withAnimation(.smooth) { store.sourceFolders.move(folder.id, by: 1) } } label: {
+                Label(L10n.text("Move Down"), menuIcon: "arrow.down")
+            }
+            .disabled(index == folders.count - 1)
+            Button { withAnimation(.smooth) { store.sourceFolders.move(folder.id, by: -Int.max) } } label: {
+                Label(L10n.text("Move to Top"), menuIcon: "arrow.up.to.line")
+            }
+            .disabled(index == 0)
+        }
         // Deleting a group loses nothing: its sources go back to their subscriptions, so it asks no question.
         Button(role: .destructive) { withAnimation(.smooth) { store.sourceFolders.delete(folder.id) } } label: {
             Label(L10n.text("Delete Group"), menuIcon: "trash")
@@ -116,6 +133,12 @@ struct SourceFolderPicker: View {
     let folder: SourceFolder
     @State private var selected = Set<String>()
     @State private var query = ""
+    /// Groups opened, by group id. Every group starts folded (#8080): a subscription can list hundreds of
+    /// sources, and open lists buried the groups below the first under hundreds of rows to scroll past;
+    /// each header still shows how many of its sources are ticked, and Select All beside it ticks them
+    /// without opening it. A lone group starts open, as there is nothing below it to reach, and a search
+    /// shows what it found, folded or not.
+    @State private var expanded = Set<String>()
 
     /// The sources that can go in, under their groups: the turned-on subscriptions' as the Sources page groups
     /// them, then each turned-off subscription's own (#7886). A turned-off source shows nowhere else, so without
@@ -173,6 +196,8 @@ struct SourceFolderPicker: View {
         let allSelected = !visible.isEmpty && visible.allSatisfy { selected.contains($0) }
         let singleSources = SubscriptionFiling.singleSourceKeys(entries: store.subscriptions, documents: store.documents)
         let visibleSingles = visible.filter { singleSources.contains($0) }
+        let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let allExpanded = !shown.isEmpty && shown.allSatisfy { expanded.contains($0.id) }
         NavigationStack {
             List {
                 Section {
@@ -183,7 +208,7 @@ struct SourceFolderPicker: View {
                     TextField(L10n.text("Find a source"), text: $query)
                         .autocorrectionDisabled()
                         .accessibilityIdentifier("sources.group.picker.search")
-                    HStack {
+                    let actions = Group {
                         Button(L10n.text(allSelected ? "Deselect All" : "Select All")) {
                             if allSelected { selected.subtract(visible) } else { selected.formUnion(visible) }
                         }
@@ -192,6 +217,18 @@ struct SourceFolderPicker: View {
                         Button(L10n.text("Select Single-Source Subscriptions")) { selected.formUnion(visibleSingles) }
                             .disabled(visibleSingles.isEmpty)
                             .accessibilityIdentifier("sources.group.picker.selectSingles")
+                        // Beside Select All, where it was asked for (#8080): fold every group away, or open them all.
+                        Button(L10n.text(allExpanded ? "Collapse All" : "Expand All")) {
+                            withAnimation(.smooth(duration: 0.25)) {
+                                if allExpanded { expanded.subtract(shown.map(\.id)) } else { expanded.formUnion(shown.map(\.id)) }
+                            }
+                        }
+                        .disabled(shown.isEmpty || searching)
+                        .accessibilityIdentifier("sources.group.picker.expandAll")
+                    }
+                    ViewThatFits(in: .horizontal) {
+                        HStack { actions }.fixedSize(horizontal: true, vertical: false)
+                        VStack(alignment: .leading) { actions }.fixedSize(horizontal: false, vertical: true)
                     }
                     .buttonStyle(.bordered)
                 }
@@ -203,38 +240,63 @@ struct SourceFolderPicker: View {
                     // as a group's header does in Sources to Search. A search narrows it to the sources shown.
                     let groupKeys = group.sites.map(key)
                     let groupAll = groupKeys.allSatisfy { selected.contains($0) }
+                    let ticked = groupKeys.count { selected.contains($0) }
+                    let folded = !searching && !expanded.contains(group.id)
                     Section {
-                        ForEach(group.sites, id: \.id) { site in
-                            let id = key(site)
-                            let checked = selected.contains(id)
+                        if !folded {
+                            ForEach(group.sites, id: \.id) { site in
+                                let id = key(site)
+                                let checked = selected.contains(id)
+                                Button {
+                                    if checked { selected.remove(id) } else { selected.insert(id) }
+                                } label: {
+                                    HStack {
+                                        Image(systemName: checked ? "checkmark.circle.fill" : "circle")
+                                            .foregroundStyle(checked ? Color.accentColor : Color.secondary)
+                                        Text(site.name).foregroundStyle(.primary)
+                                        Spacer()
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(checked ? [.isSelected] : [])
+                                .accessibilityIdentifier("sources.group.picker." + site.key)
+                            }
+                        }
+                    } header: {
+                        HStack {
+                            // The title folds and unfolds the group (#8080), as a group's header does in
+                            // Sources to Search; its count stays, so a folded group still says what it holds
+                            // and how much of it is ticked.
                             Button {
-                                if checked { selected.remove(id) } else { selected.insert(id) }
+                                withAnimation(.smooth(duration: 0.25)) {
+                                    if expanded.contains(group.id) { expanded.remove(group.id) } else { expanded.insert(group.id) }
+                                }
                             } label: {
-                                HStack {
-                                    Image(systemName: checked ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(checked ? Color.accentColor : Color.secondary)
-                                    Text(site.name).foregroundStyle(.primary)
-                                    Spacer()
+                                HStack(spacing: 6) {
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                                        .rotationEffect(.degrees(folded ? 0 : 90))
+                                    Text(L10n.text(group.title))
+                                    Text("\(ticked)/\(group.sites.count)").monospacedDigit().foregroundStyle(.secondary)
                                 }
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityAddTraits(checked ? [.isSelected] : [])
-                            .accessibilityIdentifier("sources.group.picker." + site.key)
-                        }
-                    } header: {
-                        HStack {
-                            Text(L10n.text(group.title))
+                            .disabled(searching)
+                            .accessibilityValue("\(ticked)/\(group.sites.count)")
+                            .accessibilityIdentifier("sources.group.picker.fold." + SourceLists.accessibilityID(group.id))
                             Spacer()
                             Button(L10n.text(groupAll ? "Deselect All" : "Select All")) {
                                 if groupAll { selected.subtract(groupKeys) } else { selected.formUnion(groupKeys) }
                             }
                             .buttonStyle(.plain)
-                            .accessibilityIdentifier("sources.group.picker.selectAll." + group.id)
+                            .accessibilityIdentifier("sources.group.picker.selectAll." + SourceLists.accessibilityID(group.id))
                         }
                     }
                 }
             }
+            .onAppear { if shown.count == 1 { expanded = Set(shown.map(\.id)) } }
             .navigationTitle(L10n.text("Add Sources to %@", folder.name))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)

@@ -121,6 +121,11 @@ public actor LocalJarHost {
                     // The starting call's sign-ins, for a spider that reads them in init().
                     else { input["drives"] = DriveAccess.call?.values ?? [:] }
                     if sealed { input["scriptEphemeral"] = true }
+                    if catPawOpen != nil, let settings = await PluginDownloads.shared.settings(beside: jarURL, http: http) {
+                        let file = job.appendingPathComponent("index.config.js")
+                        try settings.write(to: file)
+                        input["settings"] = file.path
+                    }
                     // Cloudflare's check: the app fetches for the spider once a site shows it (CloudflareRelay).
                     if runtime == .python, case .object(let relay) = await CloudflareRelay.shared.settings(),
                        let port = relay["port"]?.int, let token = relay["token"]?.string {
@@ -210,7 +215,7 @@ public actor LocalJarHost {
 /// The serial queue owns the process's input and lifetime; atomic response files avoid pipe buffering/deadlock.
 final class LocalJarProcess: @unchecked Sendable {
     private let process = Process()
-    private let input = Pipe()
+    private let input = Pipe.toPluginHost()
     private let queue = DispatchQueue(label: "tvbox.jar-session")
     private let job: URL
     private let output = Pipe()
@@ -230,6 +235,12 @@ final class LocalJarProcess: @unchecked Sendable {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: job.appendingPathComponent("proxy-active").path),
               let date = attributes[.modificationDate] as? Date else { return false }
         return Date().timeIntervalSince(date) < 300
+    }
+    /// The host's proxy is answering a request right now (`proxy-serving`, written by `host.py` while a
+    /// request is under way): retiring the process would cut that answer and kill the port its covers
+    /// and pages were handed out on.
+    var isServingProxy: Bool {
+        FileManager.default.fileExists(atPath: job.appendingPathComponent("proxy-serving").path)
     }
 
     init(host: URL, job: URL, request: URL, cacheRoot: URL, profile: URL, context: String, timeout: TimeInterval = 60, runtime: SourceRuntime = .jar, accounts: Bool = true, concurrent: Bool = false) throws {
@@ -267,17 +278,17 @@ final class LocalJarProcess: @unchecked Sendable {
             if data.isEmpty { handle.readabilityHandler = nil }
         }
         process.terminationHandler = { process in
-            PluginChildren.ended(process.processIdentifier)
+            PluginChildren.shared.ended(process.processIdentifier)
             Diagnostics.shared.record(process.terminationStatus == 0 ? .info : .warning, "jar.process", "\(context) exited status=\(process.terminationStatus) reason=\(process.terminationReason.rawValue)")
         }
         do { try process.run() }
         catch { output.fileHandleForReading.readabilityHandler = nil; throw error }
-        PluginChildren.started(process)
+        PluginChildren.shared.started(process)
         Diagnostics.shared.record(.info, "jar.process", "\(context) started pid=\(process.processIdentifier)")
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 60, repeating: 60)
         timer.setEventHandler { [weak self] in
-            guard let self, !self.hasRecentMediaActivity, Date().timeIntervalSince(self.lastUse) > 300 else { return }
+            guard let self, !self.isServingProxy, !self.hasRecentMediaActivity, Date().timeIntervalSince(self.lastUse) > 300 else { return }
             self.shutdown()
         }
         self.timer = timer; timer.resume()
@@ -344,7 +355,8 @@ final class LocalJarProcess: @unchecked Sendable {
         let given = drives.flatMap { try? JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) } ?? [String: Any]()
         let command: [String: Any] = ["id": id, "params": params, "drives": given]
         var data = try JSONSerialization.data(withJSONObject: command); data.append(0x0A)
-        try input.fileHandleForWriting.write(contentsOf: data)
+        do { try input.fileHandleForWriting.write(contentsOf: data) }
+        catch { throw TVError.unsupported(L10n.text("The plugin stopped unexpectedly. Retry this source.")) }
         return job.appendingPathComponent("responses/" + id + ".json")
     }
 

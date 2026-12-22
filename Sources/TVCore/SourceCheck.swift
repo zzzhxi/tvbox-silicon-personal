@@ -5,7 +5,7 @@ import Observation
 /// ones that stopped answering can be found in one go. Each answer feeds `SourceHealth` like any other request, so
 /// the sources' dots show it. Nothing is hidden here: the page lists the failing sources for the viewer to hide.
 @MainActor @Observable public final class SourceCheck {
-    public enum Outcome: Equatable, Sendable {
+    public enum Outcome: Equatable, Sendable, Codable {
         case working(seconds: Double)
         case failed(String)
         case timedOut
@@ -27,6 +27,7 @@ import Observation
     public private(set) var sites: [Site] = []
     /// By `Site.id`, as answers arrive.
     public private(set) var outcomes: [String: Outcome] = [:]
+    public private(set) var stopped = false
     public private(set) var finishedAt: Date?
     /// The sources the current (or latest) round asks: every source of a check, or only the ones asked again (#4418).
     public private(set) var round: [Site] = []
@@ -36,11 +37,87 @@ import Observation
     public private(set) var rechecking = false
     /// What the latest round of `recheck` found, once it finished; nil after a full check.
     public private(set) var rechecked: Rechecked?
+    /// The deadline the latest check gave each source, in seconds, when the caller named one: a restored
+    /// check's "No answer in %lld seconds" says what that check used, not today's choice.
+    public private(set) var deadline: Int?
+    private var timeouts: [String: Int] = [:]
+    public func timeout(for site: Site) -> Int? { timeouts[site.id] }
+
     private var task: Task<Void, Never>?
     /// Which check is current, so a stopped one's late answers land nowhere.
     private var generation = 0
+    private let defaults: UserDefaults
+    private var origin: URL?
+    /// Whether `sites`/`outcomes` came from the saved snapshot, so a fuller subscription loading later can
+    /// top the restore up instead of the first partial match locking the rest out.
+    private var restored = false
+    private static let storageKey = "sourceCheck.latest.v1"
 
-    public init() {}
+    public init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    /// The latest finished check as saved (#8332): when it finished, the deadline it used, and each
+    /// requested source's outcome in the order they were asked.
+    private struct Snapshot: Codable {
+        struct Entry: Codable {
+            let id: String
+            let outcome: Outcome
+            let timeout: Int?
+        }
+        let finishedAt: Date
+        let deadline: Int?
+        let stopped: Bool?
+        /// Retried sources with an older answer but none in this round.
+        let pending: Set<String>?
+        let entries: [Entry]
+    }
+
+    /// Merging subscriptions can rename a key. Keep its original identity without saving the address.
+    private static func identity(_ site: Site, origin: URL) -> String {
+        PluginChecksum.sha256(Data(SourceHealth.key(site, origin: origin).utf8))
+    }
+
+    /// Keeps the finished check for the next launch: a check that completes in the background and is then
+    /// killed with the app otherwise loses its results, and opening the page starts over (#8332).
+    private func save() {
+        guard let finishedAt, let origin else { return }
+        let entries = sites.map { site in
+            var outcome = outcomes[site.id] ?? .skipped
+            if case .failed(let message) = outcome {
+                outcome = .failed(String(Diagnostics.redact(message).prefix(256)))
+            }
+            return Snapshot.Entry(id: Self.identity(site, origin: origin), outcome: outcome, timeout: timeouts[site.id])
+        }
+        let pending = round.filter { waiting.contains($0.id) }.map { Self.identity($0, origin: origin) }
+        let snapshot = Snapshot(finishedAt: finishedAt, deadline: deadline, stopped: stopped,
+                                pending: rechecking ? Set(pending) : nil, entries: entries)
+        if let data = try? JSONEncoder().encode(snapshot) { defaults.set(data, forKey: Self.storageKey) }
+    }
+
+    /// Brings back the saved check against the sources there are now: sources gone since are dropped, and
+    /// with none left the page starts a fresh check as before. A check run in this launch is never replaced.
+    public func restore(from subscription: Subscription?) {
+        guard !running, finishedAt == nil || restored,
+              let data = defaults.data(forKey: Self.storageKey),
+              let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data) else { return }
+        origin = subscription?.origin
+        let byID = subscription.map { config in
+            Dictionary(config.sites.map { (Self.identity($0, origin: config.origin), $0) }, uniquingKeysWith: { first, _ in first })
+        } ?? [:]
+        let matched = snapshot.entries.compactMap { entry in byID[entry.id].map { (site: $0, outcome: entry.outcome, timeout: entry.timeout ?? snapshot.deadline) } }
+        sites = matched.map(\.site)
+        outcomes = Dictionary(matched.filter { $0.outcome != .skipped }.map { ($0.site.id, $0.outcome) }, uniquingKeysWith: { first, _ in first })
+        timeouts = [:]
+        for match in matched where match.outcome == .timedOut { timeouts[match.site.id] = match.timeout }
+        round = sites
+        waiting = Set(sites.map(\.id)).subtracting(outcomes.keys)
+        if let pending = snapshot.pending { waiting.formUnion(pending.compactMap { byID[$0]?.id }) }
+        stopped = snapshot.stopped == true && !sites.isEmpty
+        rechecking = false
+        rechecked = nil
+        deadline = matched.isEmpty ? nil : snapshot.deadline
+        finishedAt = outcomes.isEmpty ? nil : snapshot.finishedAt
+        restored = true
+    }
 
     /// One answered source and how long it took, for the response-times list (#4105).
     public struct Response: Identifiable, Sendable {
@@ -72,18 +149,24 @@ import Observation
     public func outcome(_ site: Site) -> Outcome? { outcomes[site.id] }
 
     /// Checks `sites` with `probe`, `width` at a time; a check already running stops first.
-    public func start(_ sites: [Site], width: Int = SourceCheck.width, probe: @escaping @Sendable (Site) async -> Outcome) {
+    public func start(_ sites: [Site], origin: URL? = nil, width: Int = SourceCheck.width, deadline: Int? = nil,
+                      probe: @escaping @Sendable (Site) async -> Outcome) {
+        self.origin = origin
         self.sites = sites
         outcomes = [:]
+        timeouts = [:]
+        self.deadline = deadline
         begin(sites, again: false, width: width, probe: probe)
     }
 
     /// Asks `sites` of the latest check once more: the ones it listed as not responding, say, which are often only
     /// briefly down (#4418). Every other answer stays. Each of these keeps its last outcome until the new one comes,
     /// so its row stays where it is while it's asked; an answer that says nothing (offline, stopped) keeps it too.
-    public func recheck(_ sites: [Site], width: Int = SourceCheck.width, probe: @escaping @Sendable (Site) async -> Outcome) {
+    public func recheck(_ sites: [Site], width: Int = SourceCheck.width, deadline: Int? = nil,
+                        probe: @escaping @Sendable (Site) async -> Outcome) {
         let again = sites.filter { outcomes[$0.id] != nil }
         guard !again.isEmpty else { return }
+        self.deadline = deadline
         begin(again, again: true, width: width, probe: probe)
     }
 
@@ -93,25 +176,30 @@ import Observation
         let current = generation
         self.round = round
         waiting = Set(round.map(\.id))
+        stopped = false
         rechecking = again
         rechecked = nil
         finishedAt = nil
+        restored = false
         running = true
         task = Task { [weak self] in
             await Self.run(round, width: width, probe: probe) { site, outcome in
                 guard let self, self.generation == current else { return }
-                if !(again && outcome == .skipped) { self.outcomes[site.id] = outcome }
+                guard outcome != .skipped else { return }
+                self.timeouts[site.id] = outcome == .timedOut ? self.deadline : nil
+                self.outcomes[site.id] = outcome
                 self.waiting.remove(site.id)
             }
             guard let self, self.generation == current else { return }
             if again {
-                let answers = round.compactMap { self.outcomes[$0.id] }
+                let answers = round.filter { !self.waiting.contains($0.id) }.compactMap { self.outcomes[$0.id] }
                 self.rechecked = Rechecked(responding: answers.filter { if case .working = $0 { true } else { false } }.count,
                                            failing: answers.filter(\.isFailure).count)
             }
             self.running = false
             self.finishedAt = Date()
             self.task = nil
+            self.save()
         }
     }
 
@@ -122,7 +210,9 @@ import Observation
         task = nil
         generation += 1
         running = false
+        stopped = true
         finishedAt = Date()
+        save()
     }
 
     /// Asks `items` with `probe`, at most `width` at once and in their order, handing each answer to `report` as it

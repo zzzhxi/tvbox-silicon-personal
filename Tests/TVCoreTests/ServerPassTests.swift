@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import TVCore
 
-// The Worker checks these signatures in Services/tmdb-match/src/client-auth.ts (test/client-auth.test.ts).
+// The Workers check these signatures (Services/*/src/guard.ts).
 @Suite struct ServerPassTests {
     @Test func signatureCoversMethodPathAndTime() throws {
         let key = Curve25519.Signing.PrivateKey()
@@ -30,5 +30,20 @@ import Testing
         var other = URLRequest(url: URL(string: "https://example.com/sub.json")!)
         ServerPass.signIfOurs(&other)
         #expect(other.value(forHTTPHeaderField: "X-Yingxia-Sig") == nil && other.value(forHTTPHeaderField: "X-Yingxia-Client") == nil)
+    }
+
+    @Test func aNewBuildAsksForAPassAgain() throws {
+        let suite = "ServerPassTests.newBuild"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(9e9, forKey: ServerPass.retryKey) // saved by a build that didn't note which one it was
+        defaults.set("token", forKey: ServerPass.tokenKey)
+        ServerPass.startOver(build: "101", in: defaults)
+        #expect(defaults.double(forKey: ServerPass.retryKey) == 0 && defaults.string(forKey: ServerPass.tokenKey) == "token")
+        defaults.set(9e9, forKey: ServerPass.retryKey)
+        ServerPass.startOver(build: "101", in: defaults)
+        #expect(defaults.double(forKey: ServerPass.retryKey) == 9e9)
+        ServerPass.startOver(build: "102", in: defaults)
+        #expect(defaults.double(forKey: ServerPass.retryKey) == 0)
     }
 }

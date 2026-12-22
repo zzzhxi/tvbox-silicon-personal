@@ -68,12 +68,18 @@ public struct TopShelfSnapshot: Codable, Equatable, Sendable {
     }
 }
 
-/// What a poster opens: `yingxiapersonal://widget/<action>?id=...&profile=...`, the widgets' link form (Docs/widgets.md).
+/// What a poster opens: `yingxia://widget/<action>?id=...&profile=...`, the widgets' link form (Docs/widgets.md).
 public enum TopShelfLink: Hashable, Sendable {
     /// Resumes a title from the watch history (`PlaybackHistoryContext.id`).
     case watch(id: String, profile: String?)
     /// A favorite video's page (`FavoriteItem.key`).
     case favorite(id: String, profile: String?)
+
+    /// A poster may outlive a change to the sources shown in history.
+    public func watchEntry<Entry: Identifiable>(in visibleHistory: [Entry]) -> Entry? where Entry.ID == String {
+        guard case .watch(let id, _) = self else { return nil }
+        return visibleHistory.first { $0.id == id }
+    }
 
     public static let scheme = "yingxiapersonal"
     public static let host = "widget"

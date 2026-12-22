@@ -15,6 +15,7 @@ struct MangaSourcesView: View {
     /// What updating an installed source from its address came to, under the Installed list.
     @State private var updateMessage: String?
     @State private var filter = ""
+    private let failures = RefreshFailures.shared
 
     private var canUpdate: Bool { store.sources.contains { $0.origin != nil } }
 
@@ -22,9 +23,10 @@ struct MangaSourcesView: View {
         guard !working else { return }
         working = true; updateMessage = nil
         Task {
-            let failures = await MangaSources.shared.refreshAll()
+            let failed = await MangaSources.shared.refreshAll()
             store.reloadSources()
-            updateMessage = SourceRefresh.notice(failures) ?? L10n.text("Refreshed.")
+            failures.replace([.comicSource, .comicSourceList], with: failed)
+            updateMessage = SourceRefresh.notice(failed) ?? L10n.text("Refreshed.")
             working = false
         }
     }
@@ -41,24 +43,28 @@ struct MangaSourcesView: View {
     /// Apple TV: a Settings subpage like the others under Settings, with glass rows rather than the system's list.
     private var tvBody: some View {
         SettingsPage(title: L10n.text("Comic Sources"), symbol: "books.vertical",
-                     subtitle: L10n.text("Comic sources are Venera scripts (.js), TVBox Python spiders (.py) or Tachiyomi/Mihon extensions (.jar). Each one reads a website; the website's content is its own.")) {
+                     subtitle: L10n.text("Comic sources are Venera scripts (.js), TVBox Python spiders (.py) or Tachiyomi/Mihon extensions (.jar). Each one reads a website; the website's content is its own."),
+                     wide: true) {
             SettingsGroup(title: L10n.text("Installed"),
                           footer: store.sources.isEmpty ? L10n.text("No comic sources yet. Open a comic source list in Subscriptions and install the sources you want.") : updateMessage) {
                 if canUpdate {
                     TVSettingsAction(title: L10n.text("Refresh All"), busy: working, action: updateAll).disabled(working)
                 }
-                ForEach(store.sources) { source in
+                TVSettingsColumns { ForEach(store.sources) { source in
+                    let failure = failures.failure(.comicSource, source.key)
                     RouteLink { MangaSourceSettingsView(key: source.key) } label: {
                         TVSettingsRowLabel(title: source.name, detail: source.version.isEmpty ? nil : source.version,
-                                           value: MangaSourceData.shared.isSignedIn(source.key) ? L10n.text("Signed In") : nil, chevron: true)
+                                           value: failure?.reason ?? (MangaSourceData.shared.isSignedIn(source.key) ? L10n.text("Signed In") : nil),
+                                           warning: failure != nil, chevron: true)
                     }
                     .glassRow()
-                }
+                } }
             }
             if !store.repositories.isEmpty {
                 SettingsGroup(title: L10n.text("Install From")) {
                     ForEach(store.repositories, id: \.self) { url in
-                        TVSettingsLink(title: MangaSources.title(of: url)) { MangaRepositoryView(url: url) }
+                        let failure = failures.failure(.comicSourceList, url.absoluteString)
+                        TVSettingsLink(title: MangaSources.title(of: url), value: failure?.reason, warning: failure != nil) { MangaRepositoryView(url: url) }
                     }
                 }
             }
@@ -111,8 +117,10 @@ struct MangaSourcesView: View {
                 ForEach(shown) { source in
                     RouteLink { MangaSourceSettingsView(key: source.key) } label: {
                         HStack {
+                            let failure = failures.failure(.comicSource, source.key)
                             FormLabel(symbol: "book.closed.fill", tint: .orange, title: source.name,
-                                      subtitle: source.version.isEmpty ? source.key : "\(source.key) · \(source.version)")
+                                      subtitle: failure?.reason ?? (source.version.isEmpty ? source.key : "\(source.key) · \(source.version)"),
+                                      warning: failure != nil)
                             Spacer()
                             if MangaSourceData.shared.isSignedIn(source.key) {
                                 Image(systemName: "person.crop.circle.badge.checkmark").foregroundStyle(.secondary)
@@ -152,7 +160,8 @@ struct MangaSourcesView: View {
                 Section {
                     ForEach(shownRepositories, id: \.self) { url in
                         RouteLink { MangaRepositoryView(url: url) } label: {
-                            FormLabel(symbol: "books.vertical.fill", tint: .orange, title: MangaSources.title(of: url))
+                            let failure = failures.failure(.comicSourceList, url.absoluteString)
+                            FormLabel(symbol: "books.vertical.fill", tint: .orange, title: MangaSources.title(of: url), subtitle: failure?.reason, warning: true)
                         }
                         #if !os(tvOS)
                         .contextMenu {
@@ -194,9 +203,14 @@ struct MangaSourcesView: View {
         .onAppear { store.reloadSources() }
         // The copying picker, as every other import uses: in a sideloaded app run inside another one
         // (LiveContainer) the plain picker greys local files out, or Open does nothing (#3608, #3683).
-        .copyingFileImporter(isPresented: $importingFile, allowedContentTypes: [.javaScript, .plainText, .data],
+        .copyingFileImporter(isPresented: $importingFile, allowedContentTypes: [.javaScript, .pythonScript, .plainText, .data],
                              allowsMultipleSelection: true) { result in
-            if case .success(let files) = result, !files.isEmpty { installFiles(files) }
+            switch result {
+            case .success(let files) where !files.isEmpty: installFiles(files)
+            case .success: message = L10n.text("Import failed: %@", L10n.text("No file was handed over."))
+            case .failure(let error as CocoaError) where error.code == .userCancelled: break
+            case .failure(let error): message = L10n.text("Import failed: %@", error.localizedDescription)
+            }
         }
     }
     #endif
@@ -218,8 +232,12 @@ struct MangaSourcesView: View {
             do {
                 try await MangaSources.shared.update(source)
                 store.reloadSources()
+                failures.update(.comicSource, source.key, failure: nil)
                 updateMessage = L10n.text("Updated “%@”.", source.name)
-            } catch { updateMessage = error.mangaMessage }
+            } catch {
+                failures.update(.comicSource, source.key, failure: SourceRefresh.failure(.comicSource, item: source.key, name: source.name, error))
+                updateMessage = error.mangaMessage
+            }
         }
     }
 
@@ -230,16 +248,17 @@ struct MangaSourcesView: View {
         Task {
             defer { working = false }
             var installed = 0
-            var failure: String?
+            var failures: [String] = []
             for file in files {
                 do {
                     let code = try String(contentsOf: file, encoding: .utf8)
-                    try await MangaSources.shared.install(code: code, origin: nil)
+                    try await MangaSources.shared.install(code: code, origin: nil, fileName: file.lastPathComponent)
                     installed += 1
-                } catch { failure = error.mangaMessage }
+                } catch { failures.append("\(file.lastPathComponent): \(error.mangaMessage)") }
             }
             store.reloadSources()
-            message = failure ?? (installed > 0 ? L10n.text("Installed.") : nil)
+            message = failures.isEmpty ? (installed > 0 ? L10n.text("Installed.") : nil)
+                : failures.joined(separator: "\n")
         }
     }
 
@@ -248,11 +267,13 @@ struct MangaSourcesView: View {
             message = L10n.text("Enter a web address that starts with http:// or https://."); return
         }
         working = true; message = nil
+        let profile = MangaSources.shared.root
         Task {
             defer { working = false }
             do {
-                try await store.install(url)
+                try await store.install(url, profile: profile)
                 message = L10n.text("Installed."); address = ""
+            } catch is CancellationError {
             } catch { message = error.mangaMessage }
         }
     }
@@ -261,6 +282,11 @@ struct MangaSourcesView: View {
 /// The sources one list offers, each with Install, Update or Installed.
 struct MangaRepositoryView: View {
     let url: URL
+    #if os(tvOS)
+    /// The installed source whose row was pressed once: the next press removes it.
+    @State private var removing: String?
+    @FocusState private var focusedEntry: String?
+    #endif
     @State private var store = MangaStore.shared
     @Environment(\.dismiss) private var dismiss
     @State private var entries: [MangaRepositoryEntry]?
@@ -268,11 +294,37 @@ struct MangaRepositoryView: View {
     @State private var busy: Set<String> = []
     @State private var errors: [String: String] = [:]
     @State private var filter = ""
+    /// The language the list is filtered to (#8387); empty shows every language.
+    @State private var language = ""
 
     private var shown: [MangaRepositoryEntry] {
-        let all = entries ?? []
-        guard !filter.isEmpty else { return all }
-        return all.filter { $0.name.localizedCaseInsensitiveContains(filter) || $0.description.localizedCaseInsensitiveContains(filter) || ($0.key ?? "").localizedCaseInsensitiveContains(filter) }
+        (entries ?? []).filter { entry in
+            // A source that reads in every language ("all") stays under any one of them.
+            (language.isEmpty || entry.languages.contains(language) || entry.languages.contains("all"))
+                && (filter.isEmpty || entry.name.localizedCaseInsensitiveContains(filter)
+                    || entry.description.localizedCaseInsensitiveContains(filter)
+                    || (entry.key ?? "").localizedCaseInsensitiveContains(filter))
+        }
+    }
+
+    /// The languages this list's sources read in, the app's own first, then by how many
+    /// sources read in each: a keiyoushi list holds thousands across dozens of languages (#8387).
+    private var languages: [String] {
+        var counts: [String: Int] = [:]
+        for entry in entries ?? [] {
+            for code in entry.languages where code != "all" { counts[code, default: 0] += 1 }
+        }
+        let own = TMDBMatch.language.split(separator: "-").first.map(String.init) ?? ""
+        return counts.keys.sorted { a, b in
+            let aOwn = a == own || a.hasPrefix(own + "-"), bOwn = b == own || b.hasPrefix(own + "-")
+            if aOwn != bOwn { return aOwn }
+            if counts[a] != counts[b] { return (counts[a] ?? 0) > (counts[b] ?? 0) }
+            return a < b
+        }
+    }
+
+    private func languageName(_ code: String) -> String {
+        Locale(identifier: TMDBMatch.language).localizedString(forIdentifier: code) ?? code
     }
 
     var body: some View {
@@ -284,14 +336,30 @@ struct MangaRepositoryView: View {
     }
 
     #if os(tvOS)
-    /// Apple TV: every source as a glass row; selecting one installs or updates it.
+    /// Apple TV: every source as a glass row; selecting one installs or updates it, and an installed one asks for a
+    /// second press before it goes (moving away takes the question back).
     private var tvBody: some View {
-        TVSettingsSubpage(symbol: "books.vertical", title: MangaSources.title(of: url),
+        TVSettingsListPage(symbol: "books.vertical", title: MangaSources.title(of: url),
                           subtitle: entries.map { L10n.text("%lld sources", $0.count) }) {
             if let entries, !entries.isEmpty {
+                if languages.count > 1 {
+                    SettingsGroup {
+                        TVSettingsAction(title: L10n.text("Language"),
+                                         value: language.isEmpty ? L10n.text("All") : languageName(language)) {
+                            let options = [""] + languages
+                            language = options[((options.firstIndex(of: language) ?? 0) + 1) % options.count]
+                        }
+                        .accessibilityIdentifier("manga.repository.language")
+                    }
+                }
                 SettingsGroup(footer: entries.contains { ["jar", "apk"].contains($0.address.pathExtension.lowercased()) }
                     ? L10n.text("Tachiyomi/Mihon extensions run in Yingxia's plugin runtime; each source inside one installs as its own entry. An extension with no JAR build cannot be installed.")
-                    : nil) { ForEach(entries) { tvRow($0) } }
+                    : nil) {
+                    if missing.count > 1 {
+                        TVSettingsAction(title: L10n.text("Install All (%lld)", missing.count), busy: !busy.isEmpty) { installAll() }
+                    }
+                    TVSettingsColumns { ForEach(shown) { tvRow($0) } }
+                }
                 SettingsGroup {
                     TVSettingsAction(title: L10n.text("Remove Source List"), destructive: true) { store.removeRepository(url); dismiss() }
                 }
@@ -305,6 +373,7 @@ struct MangaRepositoryView: View {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 300)
             }
         }
+        .onChange(of: focusedEntry) { _, _ in removing = nil }
         .task { if entries == nil { await load() } }
     }
 
@@ -313,14 +382,20 @@ struct MangaRepositoryView: View {
         let update = MangaSources.shared.hasUpdate(entry)
         let working = busy.contains(entry.id)
         let error = errors[entry.id]
-        let status = !entry.installable ? L10n.text("Not Yet Supported")
+        let asks = removing == entry.id && installed && !update
+        let status = !entry.installable ? L10n.text("Not Yet Supported") : asks ? L10n.text("Press Again to Remove")
             : update ? L10n.text("Update") : installed ? L10n.text("Installed") : L10n.text("Install")
-        let symbol = !entry.installable ? "info.circle"
+        let symbol = !entry.installable ? "info.circle" : asks ? "trash"
             : update ? "arrow.triangle.2.circlepath" : installed ? "checkmark" : "arrow.down.circle"
         let detail = error ?? [entry.version, entry.description].filter { !$0.isEmpty }.joined(separator: " · ")
-        return Button { if entry.installable, !installed || update { install(entry) } } label: {
+        return Button {
+            guard entry.installable, !working else { return }
+            if installed, !update {
+                if removing == entry.id { removing = nil; uninstall(entry) } else { removing = entry.id }
+            } else { install(entry) }
+        } label: {
             TVSettingsRowLabel(title: entry.name, detail: detail.isEmpty ? nil : detail, value: working ? nil : status,
-                               warning: error != nil, busy: working) {
+                               warning: error != nil || asks, busy: working) {
                 if !working {
                     Image(systemName: symbol).font(.system(size: 26, weight: .semibold))
                         .foregroundStyle(installed && !update ? HierarchicalShapeStyle.secondary : HierarchicalShapeStyle.primary)
@@ -328,6 +403,7 @@ struct MangaRepositoryView: View {
             }
         }
         .glassRow()
+        .focused($focusedEntry, equals: entry.id)
         .accessibilityValue(status)
     }
     #endif
@@ -337,6 +413,27 @@ struct MangaRepositoryView: View {
         Group {
             if let entries, !entries.isEmpty {
                 List {
+                    if languages.count > 1 {
+                        Section {
+                            Picker(selection: $language) {
+                                Text(L10n.text("All")).tag("")
+                                ForEach(languages, id: \.self) { code in Text(languageName(code)).tag(code) }
+                            } label: {
+                                FormLabel(symbol: "translate", tint: .blue, title: L10n.text("Language"))
+                            }
+                            .accessibilityIdentifier("manga.repository.language")
+                        }
+                    }
+                    if shown.isEmpty {
+                        Text(L10n.text("No results")).foregroundStyle(.secondary)
+                    }
+                    if missing.count > 1 {
+                        SettingsActionRow(symbol: "arrow.down.circle", title: L10n.text("Install All (%lld)", missing.count), busy: !busy.isEmpty) {
+                            installAll()
+                        }
+                        .disabled(!busy.isEmpty)
+                        .accessibilityIdentifier("manga.repository.installAll")
+                    }
                     ForEach(shown) { entry in row(entry) }
                     if entries.contains(where: { ["jar", "apk"].contains($0.address.pathExtension.lowercased()) }) {
                         Section {
@@ -382,7 +479,10 @@ struct MangaRepositoryView: View {
             } else if !entry.installable {
                 Label(L10n.text("Not Yet Supported"), systemImage: "info.circle").font(.callout).foregroundStyle(.secondary).labelStyle(.titleAndIcon)
             } else if installed != nil, !update {
-                Label(L10n.text("Installed"), systemImage: "checkmark").font(.callout).foregroundStyle(.secondary).labelStyle(.titleAndIcon)
+                // Installed: one tap removes it again (owner, 12-22); Install brings it back.
+                Button(L10n.text("Remove")) { uninstall(entry) }
+                    .buttonStyle(.bordered).appControlSize(.small)
+                    .accessibilityIdentifier("manga.repository.remove")
             } else {
                 Button(update ? L10n.text("Update") : L10n.text("Install")) { install(entry) }
                     .prominentButton().appControlSize(.small)
@@ -395,20 +495,48 @@ struct MangaRepositoryView: View {
 
     /// Whether the entry is installed. A Tachiyomi entry's key is its package, so any of the
     /// extension's sources installed under it counts.
-    private func isInstalled(_ entry: MangaRepositoryEntry) -> Bool {
-        guard let key = entry.key else { return false }
-        if ["jar", "apk"].contains(entry.address.pathExtension.lowercased()) {
-            return MangaSources.shared.installedExtension(key) != nil
-        }
-        return store.sources.contains { $0.key == key }
-    }
+    private func isInstalled(_ entry: MangaRepositoryEntry) -> Bool { MangaRepositoryInstalls.isInstalled(entry, in: store) }
 
     private func install(_ entry: MangaRepositoryEntry) {
         busy.insert(entry.id); errors[entry.id] = nil
+        // The profile this install was asked for, as Add by Address captures it (#8333): switching
+        // profile while it downloads must not land the source in the new one.
+        let profile = MangaSources.shared.root
         Task {
             defer { busy.remove(entry.id) }
-            do { try await store.install(entry) }
-            catch { errors[entry.id] = error.mangaMessage }
+            do { try await store.install(entry, profile: profile) }
+            catch is CancellationError {
+            } catch { errors[entry.id] = error.mangaMessage }
+        }
+    }
+
+    /// The shown sources that can be installed and aren't yet.
+    private var missing: [MangaRepositoryEntry] { shown.filter { $0.installable && !isInstalled($0) } }
+
+    /// Installs `missing` one after another, so a list of dozens doesn't open dozens of downloads at once.
+    /// The whole run belongs to the profile it was started in (#8333): switching profile part-way stops
+    /// it quietly instead of installing the rest into the new profile.
+    private func installAll() {
+        let pending = missing
+        let profile = MangaSources.shared.root
+        busy.formUnion(pending.map(\.id))
+        Task {
+            defer { busy.subtract(pending.map(\.id)) }
+            for entry in pending {
+                errors[entry.id] = nil
+                do { try await store.install(entry, profile: profile) }
+                catch is CancellationError { break }
+                catch { errors[entry.id] = error.mangaMessage }
+                busy.remove(entry.id)
+            }
+        }
+    }
+
+    private func uninstall(_ entry: MangaRepositoryEntry) {
+        busy.insert(entry.id); errors[entry.id] = nil
+        Task {
+            defer { busy.remove(entry.id) }
+            await MangaRepositoryInstalls.remove(entry, from: store)
         }
     }
 
@@ -580,7 +708,8 @@ struct MangaSourceSettingsView: View {
             info = try await MangaRuntime.shared.info(key)
             signedIn = MangaSourceData.shared.isSignedIn(key)
             if cookies.count != info?.cookieFields.count { cookies = Array(repeating: "", count: info?.cookieFields.count ?? 0) }
-        } catch { failure = error.mangaMessage }
+        } catch is CancellationError { return }
+        catch { failure = error.mangaMessage }
     }
 
     #if !os(tvOS)
@@ -721,15 +850,6 @@ private struct MangaSettingField: View {
     }
 }
 
-extension MangaSources {
-    /// A source list's name in Settings: the one the viewer gave it (#3501), else Venera's by name,
-    /// any other by its host.
-    static func title(of url: URL) -> String {
-        shared.repositoryName(url)
-            ?? (url == veneraRepository ? L10n.text("Venera Source List") : (url.host() ?? url.absoluteString))
-    }
-}
-
 /// Text on the pasteboard: the menus that use it are not compiled for tvOS, which has no pasteboard.
 #if !os(tvOS)
 private func copyToPasteboard(_ text: String) {
@@ -741,3 +861,26 @@ private func copyToPasteboard(_ text: String) {
     #endif
 }
 #endif
+
+/// Installing and removing a source list's entries, shared by its page and the assistant.
+@MainActor enum MangaRepositoryInstalls {
+    static func isExtension(_ entry: MangaRepositoryEntry) -> Bool { ["jar", "apk"].contains(entry.address.pathExtension.lowercased()) }
+
+    /// Whether the entry is installed. A Tachiyomi entry's key is its package, so any of the extension's sources
+    /// installed under it counts.
+    static func isInstalled(_ entry: MangaRepositoryEntry, in store: MangaStore) -> Bool {
+        guard let key = entry.key else { return false }
+        if isExtension(entry) { return MangaSources.shared.installedExtension(key) != nil }
+        return store.sources.contains { $0.key == key }
+    }
+
+    /// Removes what the entry installed: its source, or every source of a Tachiyomi extension.
+    static func remove(_ entry: MangaRepositoryEntry, from store: MangaStore) async {
+        guard let key = entry.key else { return }
+        guard isExtension(entry) else { await store.remove(key); return }
+        for _ in 0..<64 {
+            guard let source = MangaSources.shared.installedExtension(key) else { break }
+            await store.remove(source.key)
+        }
+    }
+}

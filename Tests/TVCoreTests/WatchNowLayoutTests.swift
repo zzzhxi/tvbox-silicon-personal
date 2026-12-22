@@ -79,6 +79,32 @@ private let sections = ["continueWatching", "pinnedSources", "recommendations", 
     #expect(MusicVideoFinder.video(urls, vid: "other") == nil)
 }
 
+/// A lookup that failed is asked again; only "this song has no video" is remembered for the hour.
+@Test func musicVideoRemembersOnlyRealAnswers() async throws {
+    final class Script: @unchecked Sendable { var asked = 0; var fails = true; var refuses = false; var sourceFails = false }
+    let script = Script()
+    let finder = MusicVideoFinder(transport: ScriptedTransport { _ in
+        script.asked += 1
+        if script.fails { throw URLError(.timedOut) }
+        return Data((script.refuses ? #"{"req":{"code":2001}}"# : #"{"req":{"code":0,"data":{"body":{"item_song":[]}}}}"#).utf8)
+    }, fromSource: { _ in
+        if script.sourceFails { throw URLError(.notConnectedToInternet) }
+        return nil
+    })
+    let track = MusicTrack(platform: .netease, songID: "186016", title: "晴天", artists: ["周杰伦"], duration: 269)
+    // The network failed, QQ refused the request, the listener's source failed: each time it is asked again.
+    #expect(await finder.video(for: track) == nil && script.asked == 1)
+    script.fails = false; script.refuses = true
+    #expect(await finder.video(for: track) == nil && script.asked == 2)
+    script.refuses = false; script.sourceFails = true
+    #expect(await finder.video(for: track) == nil && script.asked == 3)
+    #expect(await finder.known(track) == nil)
+    // Everyone answered, and there is none.
+    script.sourceFails = false
+    #expect(await finder.video(for: track) == nil && script.asked == 4)
+    #expect(await finder.video(for: track) == nil && script.asked == 4)
+}
+
 @Test @MainActor func watchNowLayoutTravelsInBackups() throws {
     func library() -> BackupLibrary {
         let defaults = UserDefaults(suiteName: "watchNowBackup." + UUID().uuidString)!
@@ -86,7 +112,9 @@ private let sections = ["continueWatching", "pinnedSources", "recommendations", 
         return BackupLibrary(defaults: defaults, playback: defaults, history: history)
     }
     var backup = ProfileBackup(id: Profile.mainID, name: "")
-    backup.watchNowRows = ["source:a", "favorites", "liveTV"]
+    let a = WatchNowLayout.row(source("a"), origin: origin)
+    let b = WatchNowLayout.row(source("b"), origin: origin)
+    backup.watchNowRows = [a, "favorites", "liveTV"]
     let decoded = try JSONDecoder().decode(ProfileBackup.self, from: JSONEncoder().encode(backup))
     #expect(decoded.watchNowRows == backup.watchNowRows)
     // Older backups have none.
@@ -97,9 +125,9 @@ private let sections = ["continueWatching", "pinnedSources", "recommendations", 
     #expect(fresh.watchNow.savedKeys == backup.watchNowRows)
     // A merge keeps an arrangement this device already has; Replace takes the backup's.
     let used = library()
-    used.watchNow.adopt(["liveTV", "source:b"])
+    used.watchNow.adopt(["liveTV", b])
     _ = used.restore(decoded, subscriptions: [], mode: .merge)
-    #expect(used.watchNow.savedKeys == ["liveTV", "source:b"])
+    #expect(used.watchNow.savedKeys == ["liveTV", b])
     _ = used.restore(decoded, subscriptions: [], mode: .replace)
     #expect(used.watchNow.savedKeys == backup.watchNowRows)
     #expect(fresh.snapshot(Profile(id: Profile.mainID, name: ""), subscriptions: []).watchNowRows == backup.watchNowRows)
@@ -154,4 +182,173 @@ private let sections = ["continueWatching", "pinnedSources", "recommendations", 
     backup.watchNowHidden = nil
     _ = library.restore(backup, subscriptions: [], mode: .replace)
     #expect(library.watchNow.hiddenSections == ["recommendations"])
+}
+
+@Test @MainActor func watchNowLayoutKeepsCustomRowsInOrder() throws {
+    let suite = "watchnow.custom." + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let layout = WatchNowLayout(defaults: defaults)
+    let a = source("a")
+    let category = WatchNowLayout.customRow(a, origin: origin, kind: .category, value: "movie", title: "Movies | 电影")
+    let series = WatchNowLayout.customRow(a, origin: origin, kind: .category, value: "series", title: "Series")
+    let search = WatchNowLayout.customRow(a, origin: origin, kind: .search, value: "Some Name", title: "Some Name")
+    #expect(WatchNowLayout.parseCustom(category)?.title == "Movies | 电影")
+    #expect(WatchNowLayout.parseCustom(search) == nil)
+    #expect(WatchNowLayout.parseCustom("custom:not json") == nil)
+    // Added after the sections, repeats skipped, and kept through a reorder and a subscription move.
+    #expect(layout.addCustom([category, series, search, category, "custom:bad"], sections: sections) == 2)
+    #expect(layout.rows(sections: sections) == sections + [category, series])
+    #expect(layout.addCustom([category], sections: sections) == 0)
+    layout.reorder(RowOrder.move(layout.rows(sections: sections), fromOffsets: [6], toOffset: 0))
+    #expect(layout.rows(sections: sections).first == series)
+    #expect(WatchNowLayout(defaults: defaults).customRows == [series, category])
+    layout.moveOrigin(from: origin, to: moved)
+    let movedSeries = try #require(WatchNowLayout.parseCustom(layout.customRows[0]))
+    #expect(!movedSeries.origin.contains(moved.absoluteString))
+    #expect(movedSeries.sourceRow == WatchNowLayout.row(a, origin: moved))
+    layout.remove(layout.customRows[0])
+    #expect(layout.customRows.count == 1)
+}
+
+@Test @MainActor func watchNowCategoryRequestsAndAnswersBelongToOneProfile() async throws {
+    let first = WatchNowLayout(defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
+    let second = WatchNowLayout(defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
+    let (stream, answer) = AsyncStream.makeStream(of: [Video].self)
+    first.categoryRows.load("same", force: false, context: "") {
+        for await videos in stream { return videos }
+        return []
+    }
+    first.categoryRows.close()
+    second.categoryRows.load("same", force: false, context: "") { [Video(id: "new", name: "New")] }
+    answer.yield([Video(id: "old", name: "Old")])
+    answer.finish()
+    let end = ContinuousClock.now + .seconds(5)
+    while second.categoryRows.rows.isEmpty, ContinuousClock.now < end { await Task.yield() }
+    #expect(first.categoryRows.rows.isEmpty)
+    #expect(second.categoryRows.rows["same"]?.videos.first?.id == "new")
+}
+
+@Test @MainActor func watchNowMigratesSignedAddressesInBackupsAndSync() throws {
+    let url = URL(string: "https://user:password@example.org/list?token=secret")!
+    let legacy = "custom:" + String(decoding: try JSONEncoder().encode([url.absoluteString, "s", "category", "1", "Movies"]), as: UTF8.self)
+    let oldSource = "source:" + EpisodeSkipSettings.scope(origin: url, source: "s", video: "")
+    let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+    defaults.set([legacy, oldSource], forKey: WatchNowLayout.key)
+    let layout = WatchNowLayout(defaults: defaults)
+    let site = source("s")
+    #expect(layout.contains(site, origin: url))
+    #expect(layout.customRows == [WatchNowLayout.customRow(site, origin: url, kind: .category, value: "1", title: "Movies")])
+    #expect(!layout.savedKeys.joined().contains("secret"))
+    var backup = ProfileBackup(id: "main", name: "")
+    backup.watchNowRows = [legacy, oldSource]
+    let restored = try JSONDecoder().decode(ProfileBackup.self, from: JSONEncoder().encode(backup))
+    #expect(restored.watchNowRows == layout.savedKeys)
+    let exported = String(decoding: try JSONEncoder().encode(restored.only([.sourceSettings])), as: UTF8.self)
+    #expect(!exported.contains("password") && !exported.contains("secret"))
+    let cloud = SourceSyncCloud(), device = SourceSyncDevice(cloud)
+    defer { device.clean() }
+    var ledger = CloudSyncLedger<Int>()
+    ledger.records[legacy] = .init(value: 0, stamp: Date())
+    ledger.records[oldSource] = .init(value: nil, stamp: Date())
+    cloud.values["sync.watchNowLayout"] = CloudSync.encode(ledger)
+    device.sync.register("watchNowLayout", migrateID: WatchNowLayout.migratedID, current: { CloudSync.ranks(layout.savedKeys) },
+                         apply: { layout.adopt(CloudSync.ordered($0)) })
+    device.sync.flush()
+    let data = try #require(cloud.values["sync.watchNowLayout"])
+    let sent = try #require(CloudSync.decode(CloudSyncLedger<Int>.self, from: data))
+    #expect(!sent.records.keys.joined().contains("password"))
+    #expect(!sent.records.keys.joined().contains("secret"))
+}
+
+@Test @MainActor func watchNowMatchesRenamedCategoriesInSavedOrder() throws {
+    let layout = WatchNowLayout(defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
+    let site = source("a")
+    let old = WatchNowLayout.customRow(site, origin: origin, kind: .category, value: "1", title: "Old")
+    let new = WatchNowLayout.customRow(site, origin: origin, kind: .category, value: "1", title: "New")
+    layout.adopt([old, "favorites", new])
+    #expect(layout.savedKeys == [old, "favorites"])
+    #expect(layout.containsCustom(new))
+    #expect(layout.addCustom([new], sections: []) == 0)
+    layout.refreshTitles([Category(id: "1", name: "New")], site: site, origin: origin)
+    #expect(layout.savedKeys == [new, "favorites"])
+    layout.remove(old)
+    #expect(layout.customRows.isEmpty)
+}
+
+@Test @MainActor func watchNowSeparatesOpeningFilters() {
+    let client = CatalogClient(site: source("s"), origin: origin, jarURL: nil)
+    func key(_ initial: String) -> String {
+        let filter = CategoryFilter(key: "sort", name: "Sort", options: [], initial: initial)
+        return WatchNowRows.key(category: Category(id: "1", name: "Movies", filters: [filter]), client: client)
+    }
+    #expect(key("latest") != key("popular"))
+}
+
+/// #8686: a row removed here came back while another device ran a build that names rows the old way.
+@Test @MainActor func aRemovedWatchNowRowStaysRemovedBesideAnOlderBuild() throws {
+    func old(_ key: String) -> String { "source:" + EpisodeSkipSettings.scope(origin: origin, source: key, video: "") }
+    let cloud = SourceSyncCloud(), phone = SourceSyncDevice(cloud), pad = SourceSyncDevice(cloud), updated = SourceSyncDevice(cloud)
+    defer { phone.clean(); pad.clean(); updated.clean() }
+    let layout = WatchNowLayout(defaults: try #require(UserDefaults(suiteName: UUID().uuidString)))
+    phone.sync.register("watchNowLayout", migrateID: WatchNowLayout.migratedID, current: { CloudSync.ranks(layout.savedKeys) },
+                        apply: { layout.adopt(CloudSync.ordered($0)) })
+    // The other device keeps the rows as an older build does: plain names, no migration.
+    final class Rows { var rows: [String] = [] }
+    let older = Rows()
+    older.rows = [old("a"), old("b")]
+    pad.sync.register("watchNowLayout", current: { CloudSync.ranks(older.rows) }, apply: { older.rows = CloudSync.ordered($0) })
+    var now = Date()
+    func trade() { for device in [pad, phone, pad, phone] { now += 10; device.sync.flush(["sync.watchNowLayout"], now: now) } }
+    trade()
+    #expect(Set(layout.savedKeys) == [WatchNowLayout.row(source("a"), origin: origin), WatchNowLayout.row(source("b"), origin: origin)])
+    layout.remove(WatchNowLayout.row(source("a"), origin: origin))
+    trade()
+    // Moving the row there makes it newer than the removal.
+    older.rows = older.rows.filter { $0 != old("a") } + [old("a")]
+    trade()
+    #expect(layout.savedKeys == [WatchNowLayout.row(source("b"), origin: origin)])
+
+    // With nothing changed, the two builds stop sending their names back and forth.
+    trade()
+    now += 10; pad.sync.flush(["sync.watchNowLayout"], now: now)
+    let sent = cloud.values["sync.watchNowLayout"].flatMap { CloudSync.decode(CloudSyncLedger<Int>.self, from: $0) }
+    now += 10; phone.sync.flush(["sync.watchNowLayout"], now: now)
+    #expect(cloud.values["sync.watchNowLayout"].flatMap { CloudSync.decode(CloudSyncLedger<Int>.self, from: $0) } == sent)
+
+    // The other device updates too: the row leaves it instead of coming back everywhere.
+    let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+    defaults.set(older.rows, forKey: WatchNowLayout.key)
+    let newer = WatchNowLayout(defaults: defaults)
+    let ledger = pad.folder.appending(path: "icloud-sync/watchNowLayout.json")
+    try FileManager.default.createDirectory(at: updated.folder.appending(path: "icloud-sync"), withIntermediateDirectories: true)
+    try FileManager.default.copyItem(at: ledger, to: updated.folder.appending(path: "icloud-sync/watchNowLayout.json"))
+    updated.sync.register("watchNowLayout", migrateID: WatchNowLayout.migratedID, current: { CloudSync.ranks(newer.savedKeys) },
+                          apply: { newer.adopt(CloudSync.ordered($0)) })
+    for device in [updated, phone] { now += 10; device.sync.flush(["sync.watchNowLayout"], now: now) }
+    #expect(newer.savedKeys == [WatchNowLayout.row(source("b"), origin: origin)])
+    #expect(layout.savedKeys == newer.savedKeys)
+
+    // Added again, it stays.
+    layout.toggle(source("a"), origin: origin, sections: [])
+    for device in [phone, updated, phone] { now += 10; device.sync.flush(["sync.watchNowLayout"], now: now) }
+    #expect(layout.savedKeys.count == 2 && newer.savedKeys.count == 2)
+}
+
+/// Drawing Watch Now worked out the row of every source in the subscription, even with none added.
+@Test func onlyAddedSourcesAreLookedUpForWatchNow() {
+    func source(_ key: String) -> Site { Site(key: key, name: key, type: 1, api: "https://api.example/" + key, raw: ["key": .string(key)]) }
+    let origin = URL(string: "https://example.com/tv.json")!
+    let sites = ["a", "b", "c"].map(source)
+    var asked = 0
+    func all() -> [Site] { asked += 1; return sites }
+    #expect(WatchNowLayout.sites(for: ["recommendations", "upNext"], among: all(), origin: origin).isEmpty)
+    #expect(asked == 0)
+    let row = WatchNowLayout.row(sites[1], origin: origin)
+    let custom = WatchNowLayout.CustomRow(origin: origin.absoluteString, sourceKey: "c", kind: .category, value: "1", title: "Films")
+    let found = WatchNowLayout.sites(for: ["upNext", row, WatchNowLayout.customRow(custom)], among: all(), origin: origin)
+    #expect(found.mapValues(\.key) == [row: "b", custom.sourceRow: "c"])
+    // The same key in another subscription isn't this source.
+    let other = WatchNowLayout.row(sites[0], origin: URL(string: "https://other.example/tv.json")!)
+    #expect(WatchNowLayout.sites(for: [other], among: all(), origin: origin)[other] == nil)
 }

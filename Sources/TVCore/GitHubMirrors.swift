@@ -35,6 +35,16 @@ final class GitHubMirrors: @unchecked Sendable {
         return nil
     }
 
+    /// Whether `url` is a repository file's page on github.com (`raw` or `blob`), or a proxy
+    /// wrapping a `blob` page: addresses whose own answer is a web page, not the file.
+    static func isFilePage(_ url: URL) -> Bool {
+        if url.host() == "github.com" {
+            let parts = url.pathComponents.filter { $0 != "/" }
+            return parts.count >= 4 && ["raw", "blob"].contains(parts[2])
+        }
+        return url.absoluteString.firstMatch(of: #/^https?://[^/]+/(?:https?:/+)?github\.com/[^/]+/[^/]+/blob/.+$/#) != nil
+    }
+
     static func mirrors(of file: URL) -> [URL] {
         var parts = file.path(percentEncoded: true).split(separator: "/").map(String.init)
         if parts.count >= 6, parts[2] == "refs", ["heads", "tags"].contains(parts[3]) { parts.removeSubrange(2...3) }
@@ -46,11 +56,12 @@ final class GitHubMirrors: @unchecked Sendable {
         return urls + proxies.compactMap { URL(string: "https://\($0)/\(file.absoluteString)") }
     }
 
-    /// GitHub couldn't be reached. Its own answers (a 404, say) are final and never retried elsewhere.
+    /// GitHub couldn't be reached. Its own answers (a 404, say) are final and never retried elsewhere. A "bad URL" is one
+    /// too: URLSession calls a good address that when DNS blocks its host with 0.0.0.0 (the mirrors were never asked).
     static func unreachable(_ error: Error) -> Bool {
         guard let code = (error as? URLError)?.code else { return false }
         return [.timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .networkConnectionLost, .secureConnectionFailed,
-                .serverCertificateUntrusted, .serverCertificateHasUnknownRoot, .serverCertificateHasBadDate,
+                .badURL, .serverCertificateUntrusted, .serverCertificateHasUnknownRoot, .serverCertificateHasBadDate,
                 .serverCertificateNotYetValid].contains(code)
     }
 
@@ -62,7 +73,12 @@ final class GitHubMirrors: @unchecked Sendable {
         let mirrors = Self.mirrors(of: file)
         let (start, skipGitHub) = lock.withLock { (preferred, gitHubFailed.map { Date().timeIntervalSince($0) < 600 } ?? false) }
         let rotated = mirrors.indices.map { mirrors[(start + $0) % mirrors.count] }
-        var order = file == url ? [] : [url]
+        // A github.com file page is never fetched as itself: a `blob` page answers 200 with the
+        // page's HTML, which would be taken for the file (a Tachiyomi repository's `index.json`
+        // pasted from the browser failed exactly so), and a `raw` page only redirects to `file`.
+        // A proxy wrapping a `blob` page serves that same HTML, so it is skipped too; a proxy
+        // wrapping the raw file itself is still tried first, as a configuration chose it.
+        var order = file == url || Self.isFilePage(url) ? [] : [url]
         order += skipGitHub ? rotated + [file] : [file] + rotated
         var first: Error?
         var gitHub: Error?
@@ -79,6 +95,8 @@ final class GitHubMirrors: @unchecked Sendable {
                 if candidate == file {
                     guard Self.unreachable(error) else { throw error }
                     lock.withLock { gitHubFailed = Date() }
+                    // The address is fine, so "bad URL" is never the reason given: a mirror's own failure is.
+                    if (error as? URLError)?.code == .badURL { continue }
                     gitHub = error
                 }
                 first = first ?? error

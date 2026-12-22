@@ -163,19 +163,29 @@ public final class NovelSources: @unchecked Sendable {
     public func refresh(_ address: URL, name: String? = nil) async throws -> NovelSourceList {
         try add(address, data: try await Self.download(address), name: name)
     }
-    public func refreshAll(_ mode: SubscriptionAutoUpdate = .onLaunch, http: HTTPClient = HTTPClient()) async -> Int {
-        var failures = 0
+    public func refreshAll(_ mode: SubscriptionAutoUpdate = .onLaunch, http: HTTPClient = HTTPClient()) async -> [SourceRefresh.Failure] {
+        var failures: [SourceRefresh.Failure] = []
         for list in lists {
             if Task.isCancelled { break }
-            guard SourceSync.fetchable(list.address) != nil, mode.isDue(fetched: list.updated) else { continue }
+            guard Self.refreshable(list.address), mode.isDue(fetched: list.updated) else { continue }
             do {
                 let data = try await Self.download(list.address, http: http)
                 try Task.checkCancellation()
                 guard lists.contains(where: { $0.address == list.address && $0.updated == list.updated }) else { continue }
                 try add(list.address, data: data)
-            } catch { failures += SourceRefresh.failure("novel", error) }
+            } catch {
+                if let failure = SourceRefresh.failure(.bookSourceList, item: list.address.absoluteString, name: Self.title(of: list), error) {
+                    failures.append(failure)
+                }
+            }
         }
         return failures
+    }
+
+    /// Whether a list can be read again. One added from a file whose copy isn't kept has nothing to read: it keeps the
+    /// sources read then, and asking again only failed, on every automatic update (1.8.61).
+    static func refreshable(_ address: URL) -> Bool {
+        SourceSync.fetchable(address) != nil && !ImportedFiles.isMissing(address.absoluteString)
     }
 
     private static func download(_ address: URL, http: HTTPClient = HTTPClient()) async throws -> Data {

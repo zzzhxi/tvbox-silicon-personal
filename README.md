@@ -1,6 +1,6 @@
 # Yingxia Personal（映匣自用版）
 
-基于 [jo32/tvbox-silicon](https://github.com/jo32/tvbox-silicon) 的非官方独立分支。上游基线：`9f6f91f14eafc5600e1461c7affdd3a1845725e8`。
+基于 [jo32/tvbox-silicon](https://github.com/jo32/tvbox-silicon) 的非官方独立分支。已同步的上游 iOS 版本：**1.8.61 (100)**，源码基线：[`85d7c762`](https://github.com/jo32/tvbox-silicon/commit/85d7c7629c23013178f188d2b81a6704a5358b19)。
 
 - **音乐设置 → 播放器样式**：玻璃和录音室是本分支内置的原生样式，无需登录，也不计试用次数。官方账号的 Pro 状态、签名权益验证和官方版不变。
 - 本分支使用独立的应用标识和本地存储命名空间，不从官方版导入旧偏好。内置官方自动更新已关闭。请从本仓库的 Actions 下载自用构建，不要用下方上游链接当作本版下载。
@@ -26,8 +26,8 @@
 <p align="center">
   <a href="https://yingxia.getmegaportal.com"><b>yingxia.getmegaportal.com</b></a>
   &nbsp;·&nbsp;
-  <a href="https://download.getmegaportal.com/yingxia/1.8.59/Yingxia-1.8.59-macos-arm64.dmg">Download for Mac</a>
-  (<a href="https://download.getmegaportal.com/yingxia/1.8.59/Yingxia-1.8.59-macos-x86_64.dmg">Intel</a>)
+  <a href="https://download.getmegaportal.com/yingxia/1.8.61/Yingxia-1.8.61-macos-arm64.dmg">Download for Mac</a>
+  (<a href="https://download.getmegaportal.com/yingxia/1.8.61/Yingxia-1.8.61-macos-x86_64.dmg">Intel</a>)
   &nbsp;·&nbsp;
   <a href="#-get-it">iPhone, iPad &amp; Apple TV beta</a>
   &nbsp;·&nbsp;
@@ -88,9 +88,9 @@ Yingxia (映匣) plays your TVBox subscriptions the way an Apple app should: liv
 
 | Platform | How |
 | --- | --- |
-| **Mac** (macOS 15+, Apple silicon or Intel) | ✅ Free download for [Apple silicon](https://download.getmegaportal.com/yingxia/1.8.59/Yingxia-1.8.59-macos-arm64.dmg) or [Intel](https://download.getmegaportal.com/yingxia/1.8.59/Yingxia-1.8.59-macos-x86_64.dmg), signed and notarized. It updates itself. |
-| **iPhone & iPad** (iOS 17+) | 🧪 Public beta on TestFlight: the public link is full, so send `/tf` with your iCloud or Gmail address to [@yingxia_sup_bot](https://t.me/yingxia_sup_bot) for an invitation to Yingxia Beta (100 places open every day at 20:00 UTC+8); Pro members send `/pro` for Yingxia Pro. Or [download the IPA](https://download.getmegaportal.com/yingxia/1.8.59/Yingxia-1.8.59-ios.ipa) and [sideload it](Docs/INSTALL.md#install-on-iphone-or-ipad), or add the [AltStore source](Docs/INSTALL.md#altstore-and-sidestore). |
-| **Apple TV** (tvOS 17+) | 🧪 Public beta: [join on TestFlight](https://testflight.apple.com/join/SSgWEwSr) (TestFlight on Apple TV needs tvOS 18 or later; open the invite on an iPhone or iPad signed in to the same Apple Account, then install from TestFlight on the TV). Or [download the IPA](https://download.getmegaportal.com/yingxia/1.8.59/Yingxia-1.8.59-tvos.ipa) and [sideload it](Docs/INSTALL.md#install-on-apple-tv). |
+| **Mac** (macOS 15+, Apple silicon or Intel) | ✅ Free download for [Apple silicon](https://download.getmegaportal.com/yingxia/1.8.61/Yingxia-1.8.61-macos-arm64.dmg) or [Intel](https://download.getmegaportal.com/yingxia/1.8.61/Yingxia-1.8.61-macos-x86_64.dmg), signed and notarized. It updates itself. |
+| **iPhone & iPad** (iOS 17+) | 🧪 Public beta on TestFlight: the public link is full, so send `/tf` with your iCloud or Gmail address to [@yingxia_sup_bot](https://t.me/yingxia_sup_bot) for an invitation to Yingxia Beta (100 places open every day at 20:00 UTC+8); Pro members send `/pro` for Yingxia Pro. Or [download the IPA](https://download.getmegaportal.com/yingxia/1.8.61/Yingxia-1.8.61-ios.ipa) and [sideload it](Docs/INSTALL.md#install-on-iphone-or-ipad), or add the [AltStore source](Docs/INSTALL.md#altstore-and-sidestore). |
+| **Apple TV** (tvOS 17+) | 🧪 Public beta: [join on TestFlight](https://testflight.apple.com/join/SSgWEwSr) (TestFlight on Apple TV needs tvOS 18 or later; open the invite on an iPhone or iPad signed in to the same Apple Account, then install from TestFlight on the TV). Or [download the IPA](https://download.getmegaportal.com/yingxia/1.8.61/Yingxia-1.8.61-tvos.ipa) and [sideload it](Docs/INSTALL.md#install-on-apple-tv). |
 
 TestFlight is the easiest way: no computer needed, and new builds arrive on their own. TestFlight builds are always numbered 1.7.7 with the release's build number, for example 1.7.7 (31) for 1.7.12. The beta and a sideloaded copy use the same app ID, so keep one or the other. The [install guide](Docs/INSTALL.md) covers sideloading with your own Apple Account (a free one works), keeping the app signed, and fixing common problems.
 

@@ -111,6 +111,14 @@ function syncFetch(request) {
     return message.message;
 }
 
+/** The `crypto` global sources expect: Node's hashes and random bytes with the browser's. Mirrored in prelude.js. */
+const scriptCrypto = {
+    subtle: crypto.webcrypto.subtle,
+    createHash: name => crypto.createHash(name), createHmac: (name, key) => crypto.createHmac(name, key),
+    randomBytes: count => crypto.randomBytes(count), randomUUID: () => crypto.randomUUID(),
+    getRandomValues: array => crypto.webcrypto.getRandomValues(array)
+};
+
 /** Native AES/hash/HMAC, as ScriptCrypto.swift on QuickJS. Binary fields are base64. */
 function nativeCrypto(request) {
     const bytes = name => request[name + 'Text'] != null ? Buffer.from(String(request[name + 'Text']), 'utf8')
@@ -316,7 +324,7 @@ const globals = {
     console: { log, info: log, warn: log, error: log, debug: log }, print: log, log,
     req: request, _http: request, fetch: request,
     http: (url, options = {}) => options.async === false ? request(url, options) : Promise.resolve(request(url, options)),
-    local, ENV, URL, URLSearchParams, TextEncoder, TextDecoder, Buffer, crypto: crypto.webcrypto,
+    local, ENV, URL, URLSearchParams, TextEncoder, TextDecoder, Buffer, crypto: scriptCrypto,
     setTimeout, clearTimeout, setInterval, clearInterval,
     joinUrl: (parent, child) => new URL(child, parent).href,
     base64Encode: text => Buffer.from(String(text)).toString('base64'),
@@ -626,10 +634,16 @@ async function startCatPaw() {
     const require = createRequire(input.script);
     // The bundle's settings sit beside it (index.js -> index.config.js); without them it starts with none.
     let config = {};
-    const configResponse = request(new URL(input.api.replace(/\.js(?=$|[?#])/, '.config.js')).href);
-    if (configResponse.code >= 200 && configResponse.code < 300 && configResponse.content) {
-        const file = path.join(cache, 'index.config.js');
-        fs.writeFileSync(file, configResponse.content);
+    // The app downloads them as it does the bundle (PluginDownloads.settings); without its copy they are asked for here.
+    let file = input.settings;
+    if (!file) {
+        const response = request(new URL(input.api.replace(/\.js(?=$|[?#])/, '.config.js')).href);
+        if (response.code >= 200 && response.code < 300 && response.content) {
+            file = path.join(cache, 'index.config.js');
+            fs.writeFileSync(file, response.content);
+        }
+    }
+    if (file) {
         try { const module = require(file); config = module?.default ?? module ?? {}; } catch (error) { log('CATPAW_CONFIG', error.message); }
     }
     const bundle = require(input.script);

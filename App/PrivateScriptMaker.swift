@@ -22,6 +22,8 @@ struct PrivateScriptMakerView: View {
     @Environment(Store.self) private var store
     #endif
     @State private var choosing = false
+    /// The page this is to `ImportConflictDialog`: a question about a picked file's name shows here only (#1682).
+    @State private var conflictPresenter = UUID()
     @State private var made: Made?
     @State private var failure: String?
     @State private var saved: String?
@@ -62,9 +64,10 @@ struct PrivateScriptMakerView: View {
         // name and content are checked when it's sealed.
         .copyingFileImporter(isPresented: $choosing, allowedContentTypes: [.pythonScript, .javaScript, .sourceCode, .plainText, .data]) { result in
             switch result {
-            case .success(let files): if let file = files.first { seal(file) }
+            case .success(let files) where !files.isEmpty: seal(files[0])
+            case .success: failure = L10n.text("Import failed: %@", L10n.text("No file was handed over."))
             case .failure(let error as CocoaError) where error.code == .userCancelled: break
-            case .failure(let error): failure = error.localizedDescription
+            case .failure(let error): failure = L10n.text("Import failed: %@", error.localizedDescription)
             }
         }
         #if os(iOS)
@@ -74,6 +77,8 @@ struct PrivateScriptMakerView: View {
             }
         }
         #endif
+        // Adding the made script can land on a file of the same name (#1682).
+        .importConflictDialog(presenter: conflictPresenter)
         .onDisappear { discard() }
         #if DEBUG
         // `-qaSealScript <path>` seals that file as if it were picked; `-qaSealScriptAdd 1` then adds the result as Add
@@ -82,7 +87,7 @@ struct PrivateScriptMakerView: View {
             guard made == nil, let path = UserDefaults.standard.string(forKey: "qaSealScript") else { return }
             seal(URL(fileURLWithPath: path))
             if let made, UserDefaults.standard.bool(forKey: "qaSealScriptAdd") {
-                await store.importSubscriptionFiles([made.file])
+                await store.importSubscriptionFiles([made.file], presenter: conflictPresenter)
                 saved = store.importError ?? store.notice
             }
         }

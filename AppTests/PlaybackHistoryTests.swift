@@ -1,11 +1,25 @@
 import AVFoundation
-import TVCore
+@testable import TVCore
 import XCTest
 @testable import PlaybackHistoryQA
 
 /// Runs the production PlaybackSession, including its periodic sampler and pause observation, with a local
 /// movie and isolated history. The same tests run on Mac, iPhone, iPad and Apple TV; no iCloud account is used.
 final class PlaybackHistoryTests: XCTestCase {
+    #if !os(tvOS)
+    /// The system voice hands over each sentence as soon as it is made, not after the 15 seconds kept for a voice that
+    /// never answers (#8110).
+    func testSystemVoiceHandsOverEachSentenceAtOnce() async throws {
+        try XCTSkipIf(AVSpeechSynthesisVoice(language: "zh-CN") == nil, "No Chinese voice here")
+        for text in ["他抬起头，望向远处的群山。", "“你来了。”"] {
+            let start = ContinuousClock.now
+            let samples = try await SystemSpeech.audio(text)
+            XCTAssertGreaterThan(samples.count, 4_000)
+            XCTAssertLessThan(ContinuousClock.now - start, .seconds(8))
+        }
+    }
+    #endif
+
     @MainActor private func context(_ episode: String) -> PlaybackHistoryContext {
         PlaybackHistoryContext(origin: URL(string: "https://example.com/qa.json")!, sourceKey: "qa", sourceName: "QA",
                                videoID: "series", videoName: "Series", episodeID: episode,
@@ -102,6 +116,28 @@ final class PlaybackHistoryTests: XCTestCase {
         return try JSONDecoder().decode(TMDBMatch.Answer.self, from: Data(json.utf8))
     }
 
+    #if os(iOS)
+    @MainActor func testEnginePictureAndIntroUseThePlayingFile() async throws {
+        let (session, _, file) = fixture()
+        let engine = PlayerEngine.current
+        defer { session.stop(); PlayerEngine.current = engine; try? FileManager.default.removeItem(at: file) }
+        PlayerEngine.current = .mpv
+        let clip = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "subtitles", withExtension: "mkv"))
+        let suite = UUID().uuidString
+        session.skipDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { session.skipDefaults.removePersistentDomain(forName: suite) }
+        session.player.isMuted = true
+        session.start(Channel(name: "Engine QA", url: clip, skipScope: "engine"))
+        try await waitUntil { session.mpv?.started == true }
+        XCTAssertNil(session.player.currentItem)
+        XCTAssertEqual(session.pictureLandscape, true)
+        session.applySkipSettings(EpisodeSkipSettings(enabled: true, introEnd: 12))
+        try await waitUntil { session.skipNotice != nil }
+        // The notice shows as the seek starts; the engine reports its new position a moment later.
+        try await waitUntil { session.currentSeconds >= 12 }
+    }
+    #endif
+
     @MainActor func testPausedEpisodeCannotReplaceRemoteHistoryOnTimerOrStop() async throws {
         let (session, history, file) = fixture()
         defer { session.stop(); try? FileManager.default.removeItem(at: file) }
@@ -171,21 +207,23 @@ final class PlaybackHistoryTests: XCTestCase {
             try await start(session, skipScope: key)
             try await waitUntil { session.onlineSkipStatus == .unmatched }
             session.player.pause()
-            XCTAssertEqual(keyReads, 1)
+            // Starting reads the key for other lookups too (danmaku, audiences); only the retries are counted here.
+            XCTAssertGreaterThan(keyReads, 0)
+            keyReads = 0
 
             await store.save(try onlineSkipAnswer(matched: true), for: key)
             XCTAssertEqual(session.onlineSkipStatus, .unmatched, "Changing the cache alone must not restart a rejected lookup")
             session.lookUpSkipsOnlineNow()
-            XCTAssertEqual(keyReads, 2, "An explicit retry must read the corrected identity")
+            XCTAssertEqual(keyReads, 1, "An explicit retry must read the corrected identity")
             XCTAssertEqual(session.onlineSkipStatus, .looking)
             session.lookUpSkipsOnlineNow()
-            XCTAssertEqual(keyReads, 2, "A lookup already in progress must not be duplicated")
+            XCTAssertEqual(keyReads, 1, "A lookup already in progress must not be duplicated")
             try await waitUntil { session.onlineSkipStatus == .unmappedEpisode }
 
             // An identified title with no safe season/episode mapping must be retryable as well.
             await store.save(try onlineSkipAnswer(matched: false), for: key)
             session.lookUpSkipsOnlineNow()
-            XCTAssertEqual(keyReads, 3)
+            XCTAssertEqual(keyReads, 2)
             try await waitUntil { session.onlineSkipStatus == .unmatched }
         }
     }
@@ -203,12 +241,14 @@ final class PlaybackHistoryTests: XCTestCase {
             try await start(session, skipScope: key)
             try await waitUntil { session.onlineSkipStatus == .unmatched }
             session.player.pause()
-            XCTAssertEqual(keyReads, 1)
+            // Starting reads the key for other lookups too (danmaku, audiences); only the retries are counted here.
+            XCTAssertGreaterThan(keyReads, 0)
+            keyReads = 0
 
             // The picker replaces "None of these" with a work; it must override the kept refusal.
             await store.choose(.work(.tv, 4416, season: nil), for: key)
             session.lookUpSkipsOnlineNow()
-            XCTAssertEqual(keyReads, 2)
+            XCTAssertEqual(keyReads, 1)
             try await waitUntil { session.onlineSkipStatus == .unmappedEpisode }
             await store.choose(nil, for: key)
         }

@@ -11,6 +11,7 @@ import os
 /// keeps the profile (what the spider cached).
 actor ComicPythonHost {
     static let shared = ComicPythonHost()
+    private static let homeTimeout: Double = 60
 
     struct Source: Sendable {
         let profile: String
@@ -32,7 +33,11 @@ actor ComicPythonHost {
              // The host reads `?extend=` off the api address when no ext is given; a comic
              // spider's ext is the address it was installed from, when it has one.
              "api": .string(origin?.absoluteString ?? ""), "key": .string(key), "ext": .string(""),
-             "params": .object(params.mapValues(JSONValue.string)), "timeoutSeconds": .number(170)]
+             "params": .object(params.mapValues(JSONValue.string)),
+             // The home call is the browse page's first load (init, homeContent and the home
+             // list in one): a site that cannot be reached should say so in about a minute,
+             // not spin through the long deadline a chapter's pages may need.
+             "timeoutSeconds": .number(params.isEmpty ? ComicPythonHost.homeTimeout : 170)]
         }
     }
 
@@ -47,6 +52,16 @@ actor ComicPythonHost {
     /// spider's result object out of it on the caller's side (a `[String: Any]` can't cross actors). The script is the
     /// installed one, read by the caller from the sources folder.
     func request(key: String, script: String, origin: URL?, params: [String: String]) async throws -> [String: JSONValue] {
+        // Bound startup and queuing too, including the Mac process whose chapter timeout is longer.
+        if params.isEmpty {
+            return try await RaceGate.run(seconds: Self.homeTimeout, timeout: URLError(.timedOut)) {
+                try await self.call(key: key, script: script, origin: origin, params: params)
+            }
+        }
+        return try await call(key: key, script: script, origin: origin, params: params)
+    }
+
+    private func call(key: String, script: String, origin: URL?, params: [String: String]) async throws -> [String: JSONValue] {
         try Task.checkCancellation()
         let source = Source(key: key, script: script)
         #if os(macOS)
@@ -69,11 +84,17 @@ actor ComicPythonHost {
         if envelope["errorCode"]?.string == "request_cancelled" { throw CancellationError() }
         if let error = PluginFailure.message(envelope) { throw TVError.unsupported(error) }
         guard let text = envelope["result"]?.string, !text.isEmpty,
-              let value = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else {
+              var value = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else {
             throw TVError.unsupported(L10n.text("The plugin returned no content. Try another source."))
         }
+        if let failure = envelope["comicFailure"]?.object {
+            // A Python exception is diagnostic text. Only the host's network failures have a specific reason.
+            let code = failure["errorCode"]?.string
+            let reason = code == "source_http" || code == "source_network" ? PluginFailure.message(failure) : nil
+            value["comicFailure"] = reason ?? L10n.text("The plugin runtime could not complete this request. Try again or use another source.")
+        }
         // A spider that could not answer says why in `msg` beside an empty list or address.
-        if let message = MangaValue.string(value["msg"]), !message.isEmpty,
+        if let message = MangaValue.string(value["comicFailure"] ?? value["msg"]), !message.isEmpty,
            (value["list"] as? [Any])?.isEmpty != false, MangaValue.strings(value["pics"]).isEmpty,
            MangaValue.string(value["url"])?.isEmpty != false, value["class"] == nil {
             throw TVError.unsupported(message)
@@ -99,11 +120,15 @@ actor ComicPythonHost {
         var active = 0
         var used = ContinuousClock.now
 
-        init(source: Source, key: String, origin: URL?) throws {
+        init(key: String, process: LocalJarProcess) {
+            self.key = key
+            self.process = process
+        }
+
+        static func launch(source: Source, key: String, origin: URL?, home: Bool) throws -> LocalJarProcess {
             guard LocalJarHost.pythonAvailable, let resources = Bundle.main.resourceURL else {
                 throw TVError.unsupported(L10n.text("This source requires a Python runtime, which is not available on this platform."))
             }
-            self.key = source.session
             let root = ComicPythonHost.storageRoot
             let job = root.appendingPathComponent("Sessions/" + UUID().uuidString, isDirectory: true)
             let profile = root.appendingPathComponent("Profiles/" + source.profile, isDirectory: true)
@@ -112,8 +137,10 @@ actor ComicPythonHost {
                 try FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
                 let request = job.appendingPathComponent("request.json")
                 // The params travel with each call; the file names the session and its script.
-                try JSONEncoder().encode(source.input(key: key, origin: origin, root: root, job: job, params: [:])).write(to: request)
-                process = try LocalJarProcess(host: resources.appendingPathComponent("PythonHost"), job: job,
+                var input = source.input(key: key, origin: origin, root: root, job: job, params: [:])
+                input["home"] = .bool(home)
+                try JSONEncoder().encode(input).write(to: request)
+                return try LocalJarProcess(host: resources.appendingPathComponent("PythonHost"), job: job,
                                               request: request, cacheRoot: job, profile: profile,
                                               context: "comic session=\(job.lastPathComponent)", timeout: 180,
                                               runtime: .python, accounts: false)
@@ -125,6 +152,12 @@ actor ComicPythonHost {
     }
 
     private var sessions: [String: Session] = [:]
+    private var rechecking = false
+
+    func track(_ process: LocalJarProcess, for source: Source) {
+        sessions[source.profile] = Session(key: source.session, process: process)
+        retireIdleSessions(keeping: source.profile)
+    }
 
     private func localRequest(_ source: Source, key: String, origin: URL?, params: [String: String]) async throws -> [String: JSONValue] {
         try Task.checkCancellation()
@@ -133,8 +166,10 @@ actor ComicPythonHost {
             session = current
         } else {
             sessions.removeValue(forKey: source.profile)?.process.stop()
-            session = try Session(source: source, key: key, origin: origin)
-            sessions[source.profile] = session
+            let process = try Session.launch(source: source, key: key, origin: origin, home: params.isEmpty)
+            track(process, for: source)
+            guard let opened = sessions[source.profile] else { throw CancellationError() }
+            session = opened
         }
         session.active += 1
         defer {
@@ -144,12 +179,39 @@ actor ComicPythonHost {
             if session.active == 0, Task.isCancelled, sessions[source.profile] === session {
                 sessions.removeValue(forKey: source.profile)?.process.stop()
             }
-            while sessions.count > 4,
-                  let oldest = sessions.filter({ $0.value.active == 0 }).min(by: { $0.value.used < $1.value.used }) {
-                sessions.removeValue(forKey: oldest.key)?.process.stop()
-            }
+            // Recheck the cap on release: a session a caller waited for, or whose proxy was serving,
+            // may have become retirable since it was last checked.
+            retireIdleSessions()
         }
         return try await Self.send(params, to: session.process)
+    }
+
+    /// Four processes at most. A session a caller waits for, or whose proxy is answering a request
+    /// right now, is never retired — closing it kills the loopback port its covers and pages were
+    /// handed out on. Victims are the least recently used quiet sessions first (no proxy answer in
+    /// five minutes), and only under pressure one that served recently; exempting every recently
+    /// used session would defeat the cap. When every excess session is protected the cap stays
+    /// exceeded until a release rechecks it.
+    private func retireIdleSessions(keeping profile: String? = nil) {
+        while sessions.count > 4,
+              let victim = sessions
+                .filter({ $0.key != profile && $0.value.active == 0 && (!$0.value.process.isRunning || !$0.value.process.isServingProxy) })
+                .min(by: { rank($0.value) < rank($1.value) }) {
+            sessions.removeValue(forKey: victim.key)?.process.stop()
+        }
+        // A proxy finishes outside the app's request loop. Poll only while over capacity.
+        guard sessions.count > 4, !rechecking else { return }
+        rechecking = true
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            rechecking = false
+            retireIdleSessions()
+        }
+    }
+
+    private func rank(_ session: Session) -> (Int, ContinuousClock.Instant) {
+        // Dead processes first, then quiet ones, then recently serving; least recently used within each.
+        (!session.process.isRunning ? 0 : session.process.hasRecentMediaActivity ? 2 : 1, session.used)
     }
 
     /// The deadline covers queueing too. Release the caller immediately and let the serial

@@ -109,6 +109,30 @@ public struct PlaybackHistoryContext: Codable, Hashable, Sendable {
         return renumbered.count == 1 ? renumbered.first : nil
     }
 
+    /// Only Continue Watching has a fresh, complete list to tell a renamed line from a partial result.
+    public func resumeEpisode(inFreshDetail episodes: [Episode]) -> Episode? {
+        if let match = episode(in: episodes) { return match }
+        // A source renames its episode files outright ("[1.5GB]1-4K.mp4" becomes "E01.mp3", #8588): the saved
+        // name is gone from its own line, but the episode number is still there, and only once. A number two
+        // episodes of the line share identifies neither, so that stays a miss, as does a number only another
+        // line carries.
+        if let number = CatalogDanmakuMatcher.episodeNumber(episodeName) {
+            let sameLine = episodes.filter { $0.flag == episodeFlag && CatalogDanmakuMatcher.episodeNumber($0.name) == number }
+            if sameLine.count == 1 { return sameLine.first }
+            if !sameLine.isEmpty { return nil }
+        }
+        guard !episodeName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !episodes.contains(where: { $0.flag == episodeFlag }) else { return nil }
+        let named = episodes.filter { $0.name == episodeName }
+        if named.count == 1 { return named.first }
+        // The line itself was renumbered among a drive's shares and its files renamed with it: the number,
+        // once across that line family, is what is left to go by.
+        guard let number = CatalogDanmakuMatcher.episodeNumber(episodeName) else { return nil }
+        let line = Self.lineFamily(episodeFlag)
+        let family = episodes.filter { Self.lineFamily($0.flag) == line && CatalogDanmakuMatcher.episodeNumber($0.name) == number }
+        return family.count == 1 ? family.first : nil
+    }
+
     /// A line's name without the share number a drive aggregator adds when a drive has more than one share
     /// ("百度原画#02" → "百度原画", "夸克极速#1" → "夸克极速"). Other names stay as they are.
     static func lineFamily(_ flag: String) -> Substring {
@@ -205,6 +229,16 @@ public struct PlaybackHistoryEntry: Identifiable, Codable, Hashable, Sendable {
         return line.count == 1 && episodes.filter { $0.flag == context.episodeFlag }.count <= 1 ? resumePosition : nil
     }
 
+    /// Where `episode` starts when it is picked while `playing` plays, which was asked to start at `start`: from the
+    /// saved `entry` when that is about `playing`. A line that failed before it showed anything saved nothing, and the
+    /// entry is still the line before it: the next line then starts where the failed one was to start, not at 0 (#8691).
+    public static func resumePosition(for episode: Episode, among episodes: [Episode], after playing: PlaybackHistoryContext,
+                                      startedAt start: Double?, saved entry: PlaybackHistoryEntry?) -> Double? {
+        if let entry, entry.context.episodeID == playing.episodeID { return entry.resumePosition(for: episode, among: episodes) }
+        guard let start, start.isFinite else { return nil }
+        return PlaybackHistoryEntry(context: playing, position: start, duration: 0, updatedAt: .now).resumePosition(for: episode, among: episodes)
+    }
+
     /// What Continue plays on the video's page: the episode watched last, or, once that one is finished, the next
     /// one on its line. Nil when the details no longer list it or a finished episode was the line's last, so
     /// Play starts the line instead.
@@ -239,6 +273,20 @@ extension PlaybackHistoryContext {
 extension PlaybackHistoryEntry {
     /// The favorite this row points at: the cloud file, or the whole video (matching the watch/detail page).
     public func favoriteItem() -> FavoriteItem { context.favoriteItem() }
+}
+
+/// Watch Now's Up Next hero and Continue Watching shelf (#7932), worked out together so they always list the same
+/// titles: every visible record not marked watched as a whole, newest first. An episode played to its end is
+/// finished (`completed`) but stays in Continue Watching until the whole title is marked watched (`isWatched`), so
+/// Up Next keeps it instead of dropping it and showing an earlier, unfinished episode in its place.
+public enum WatchNowQueue {
+    public static func continueWatching(_ entries: [PlaybackHistoryEntry]) -> [PlaybackHistoryEntry] {
+        entries.filter { !$0.isWatched }
+    }
+
+    public static func upNext(_ entries: [PlaybackHistoryEntry], limit: Int = 5) -> [PlaybackHistoryEntry] {
+        Array(continueWatching(entries).prefix(limit))
+    }
 }
 
 /// Shared by the library and player, bounded and atomically persisted outside
@@ -391,10 +439,15 @@ extension PlaybackHistoryEntry {
     }
     public func clear() { refreshPendingEntries(); for entry in entries { clean(entry) }; entries.removeAll(); persist(); onChange?() }
 
-    /// Watched titles whose source is not hidden, one line per title (#2064). When a title sits under two subscription
-    /// addresses, the newest line shows, unless only an older one `opens` (its source is on this device): then that one.
-    public func visibleEntries(hiding hidden: HiddenSources, opens: ((PlaybackHistoryContext) -> Bool)? = nil) -> [PlaybackHistoryEntry] {
-        Self.oneLinePerTitle(hidden.isEmpty ? entries : entries.filter { !hidden.contains($0.context) }, opens: opens)
+    /// Watched titles whose source is not hidden, and whose source the viewer did not hide from the history only
+    /// (`HiddenHistorySources`, #4497), one line per title (#2064). When a title sits under two subscription addresses,
+    /// the newest line shows, unless only an older one `opens` (its source is on this device): then that one.
+    public func visibleEntries(hiding hidden: HiddenSources, excludingHistory historyHidden: HiddenHistorySources? = nil,
+                               opens: ((PlaybackHistoryContext) -> Bool)? = nil) -> [PlaybackHistoryEntry] {
+        var visible = entries
+        if let historyHidden, !historyHidden.isEmpty { visible = visible.filter { !historyHidden.contains($0.context) } }
+        if !hidden.isEmpty { visible = visible.filter { !hidden.contains($0.context) } }
+        return Self.oneLinePerTitle(visible, opens: opens)
     }
 
     /// Where an episode stopped on another source's copy of this title (#5388): a page reached after switching sources

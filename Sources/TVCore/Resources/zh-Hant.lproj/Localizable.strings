@@ -96,6 +96,7 @@
 "The test JAR could not be found." = "找不到測試 JAR。";
 "Imported sources: %lld · Live playlists: %lld" = "已匯入隨選來源：%lld 個 · 直播清單：%lld 個";
 "Import failed: %@" = "匯入失敗：%@";
+"No file was handed over." = "沒有收到檔案。";
 "No Sources Yet" = "尚未匯入隨選來源";
 "Add a TVBox subscription in Settings." = "在設定中新增 TVBox 訂閱。";
 "Find a source" = "尋找訂閱中的來源";
@@ -588,6 +589,8 @@
 "Play %@" = "播放 %@";
 "Cache Episodes" = "快取劇集";
 "Select All" = "全選";
+"Expand All" = "全部展開";
+"Collapse All" = "全部摺疊";
 "Deselect All" = "取消全選";
 "Download Chapters" = "下載章節";
 "Select Chapters to Download" = "選擇要下載的章節";
@@ -764,6 +767,8 @@
 "This address lists %lld subscriptions. They were added switched off; turn on the ones you want." = "此位址包含 %lld 個訂閱，已全部新增並處於關閉狀態；請開啟你想使用的訂閱。";
 "%lld subscriptions could not be refreshed; their last copies stay in use." = "%lld 個訂閱更新失敗，將繼續使用上次的副本。";
 "%lld sources could not be refreshed. Their last copies stay in use." = "%lld 個來源未能更新，繼續使用上次的副本。";
+"Couldn't Update" = "未能更新";
+"They keep their last copies until an update works." = "在更新成功之前，它們會繼續使用上次的副本。";
 "%@ could not be refreshed; its last copy stays in use." = "%@ 更新失敗，將繼續使用上次的副本。";
 "Responding normally" = "回應正常";
 "Slow or unreliable lately" = "最近較慢或不穩定";
@@ -1049,7 +1054,7 @@
 "Send" = "傳送";
 "Sending…" = "正在傳送…";
 "View on GitHub" = "在 GitHub 上檢視";
-"Thanks! Your feedback is issue #%lld." = "謝謝！你的意見已提交為問題 #%lld。";
+"Thanks! Your feedback is issue #%@." = "謝謝！你的意見已提交為問題 #%@。";
 "You've sent a lot of feedback. Please try again later." = "你傳送的意見太多了，請稍後再試。";
 "You're sending feedback too quickly. Wait a minute and try again." = "傳送得太快了，請等一分鐘再試。";
 "You can send %lld messages in 24 hours and have sent them all. You can send another after %@." = "每 24 小時最多可以傳送 %lld 則意見，你已經傳滿了。%@ 之後可以再傳一則。";
@@ -1086,7 +1091,7 @@
 "Pictures can be up to %@." = "圖片最大 %@。";
 "Your subscriptions and what you played lately help find the problem. Edit or remove anything you'd rather keep private." = "你的訂閱和最近播放的內容有助於找出問題。不想公開的內容可以修改或刪除。";
 "Thank You!" = "謝謝你！";
-"Your feedback is now issue #%lld on GitHub." = "你的意見已成為 GitHub 上的問題 #%lld。";
+"Your feedback is now issue #%@ on GitHub." = "你的意見已成為 GitHub 上的問題 #%@。";
 "Send Another" = "再傳一則";
 "Your Feedback" = "我的意見";
 "Feedback from Pro members is handled first." = "Pro 會員的意見會優先處理。";
@@ -1128,6 +1133,7 @@
 
 /* Cloud Files */
 "Cloud Files" = "網盤檔案";
+"Folders First" = "資料夾優先";
 "Cloud Drives" = "網盤";
 "Sign in to %@ to browse its files." = "登入%@後即可瀏覽其中的檔案。";
 "This folder is protected by a password." = "此檔案夾受密碼保護。";
@@ -1360,6 +1366,7 @@
 "Some lists couldn't load. Try again." = "部分欄目載入失敗，點此重試。";
 "No Titles Available" = "暫無影片";
 "Please try again later." = "請稍後重試。";
+"%@ is rate-limiting requests (HTTP 405). Wait a while and try again." = "%@ 正在限流（HTTP 405），請等一會兒再重試。";
 "Search Sources" = "搜尋片源";
 "View on TMDB" = "在 TMDB 檢視";
 "Search couldn't load. Please try again." = "搜尋失敗，請重試。";
@@ -1703,6 +1710,7 @@
 "The source returned no details for this comic." = "漫畫源沒有回傳這部漫畫的詳情。";
 "The source sent something that is not an image." = "漫畫源回傳的不是圖片。";
 "This address is not a Venera source list." = "此網址不是 Venera 源列表。";
+"This address is a comic source list (%lld sources), not one source. It was added under Install From — choose the sources to install there." = "此網址是漫畫源列表（%lld 個源），不是單個源。已新增到「安裝來源」，請在那裡選擇要安裝的源。";
 "Not Yet Supported" = "暫不支援";
 "Chapter %@" = "第 %@ 話";
 "Comic sources are Venera scripts (.js), TVBox Python spiders (.py) or Tachiyomi/Mihon extensions (.jar). Each one reads a website; the website's content is its own." = "漫畫源是 Venera 腳本（.js）、TVBox Python 蜘蛛（.py）或 Tachiyomi/Mihon 擴充功能（.jar），每個源讀取一個網站，內容歸該網站所有。";
@@ -2270,6 +2278,7 @@
 "Theme" = "主題";
 "Font Size" = "字級";
 "Line Spacing" = "行距";
+"Lyrics Blur" = "歌詞模糊";
 "Margins" = "頁邊距";
 "Appearance" = "外觀";
 "Light" = "淺色";
@@ -2522,7 +2531,7 @@
 "Enter a code" = "輸入兌換碼";
 "Feedback points" = "意見積分";
 "Feedback points and Pro codes" = "意見積分與 Pro 兌換碼";
-"Feedback you send counts toward points, more for each message the developer adopts, and you can redeem Pro codes. Feedback this device sent in the last 30 days counts too." = "你傳送的意見會累積積分，被開發者採納的意見積分更多，還可以兌換 Pro。這台裝置最近 30 天傳送的意見也會計入。";
+"Feedback you send counts toward points, more for each message the developer adopts, and you can redeem Pro codes. Feedback this device sent in the last 30 days counts too." = "你傳送的意見會累積積分，被開發者採納的意見積分更多，你還可以使用兌換碼開通 Pro。這台裝置最近 30 天傳送的意見也會計入。";
 "Feedback you send counts toward points, more for each message the developer adopts. Feedback this device sent in the last 30 days counts too." = "你傳送的意見會累積積分，被開發者採納的意見積分更多。這台裝置最近 30 天傳送的意見也會計入。";
 "Lifetime" = "永久";
 "%lld points" = "%lld 積分";
@@ -2633,8 +2642,6 @@
 "Save Frame" = "截圖";
 "Saved to Pictures" = "已儲存到「圖片」檔案夾";
 "Couldn't save this frame" = "無法儲存此畫面";
-"Save Page" = "儲存本頁";
-"Couldn't save this page" = "無法儲存本頁";
 "Battery" = "電池";
 "Battery, charging" = "電池，正在充電";
 "Intro %@" = "片頭 %@";
@@ -2994,6 +3001,7 @@
 "Change the script “%@”?" = "修改腳本「%@」？";
 
 "Press Again to Clear" = "再按一次以清除";
+"Press Again to Remove" = "再按一次以移除";
 "Couldn’t play “%@”." = "無法播放「%@」。";
 "Looking in Discover…" = "正在查找「探索」…";
 "Looked in Discover" = "查找了「探索」";
@@ -3002,8 +3010,8 @@
 "Couldn’t open “%@”." = "無法打開「%@」。";
 "All Sources Paused" = "來源已全部暫停";
 "All sources are paused after repeated failures, so nothing was searched." = "所有來源多次失敗後已暫停，所以這次沒有搜尋。";
-"Already sent as issue #%lld." = "這則意見已提交為問題 #%lld。";
-"Already sent as issue #%lld on GitHub." = "這則意見已是 GitHub 上的問題 #%lld。";
+"Already sent as issue #%@." = "這則意見已提交為問題 #%@。";
+"Already sent as issue #%@ on GitHub." = "這則意見已是 GitHub 上的問題 #%@。";
 "Already in Up Next" = "已在待播清單中";
 "Added 1 song to Up Next" = "已將 1 首歌曲加入待播清單";
 "Added %lld songs to Up Next" = "已將 %lld 首歌曲加入待播清單";
@@ -3533,6 +3541,10 @@
 "Rows" = "欄目";
 "A source's row shows the picks on its home page. Its name opens the source." = "點播來源欄目顯示該來源首頁的推薦，點名稱可打開該來源。";
 "Add a Source's Row" = "加入點播來源欄目";
+"Add a Category Row" = "新增分類欄目";
+"Each category becomes a row of Watch Now under its own name. Rows can be reordered or removed in Edit Watch Now." = "每個分類都會以自己的名稱成為觀看頁的一個欄目。欄目可在「編輯觀看頁」中排序或移除。";
+"This source has no categories to add." = "該點播源沒有可新增的分類。";
+"This source's categories could not be loaded." = "無法載入該點播源的分類。";
 "Picks from this source" = "此點播來源的推薦";
 "Press Left or Right to adjust. Press Select to seek." = "按左鍵或右鍵調整進度，按選取鍵跳轉。";
 "Press and hold a row to move it or take it off. A section you switch off only leaves Watch Now." = "按住欄目可以移動或移除它。關閉的欄目只是不在「立即觀看」中顯示。";
@@ -3698,10 +3710,6 @@
 "Turn On %lld Subscriptions" = "開啟 %lld 個訂閱";
 "Hide Signed-Out Drives" = "隱藏未登入的網盤";
 "Keep the Source's Own Intro" = "保留來源自帶的簡介";
-"Export" = "匯出";
-"Preparing to export…" = "正在準備匯出…";
-"Exporting…" = "正在匯出…";
-"Choose a folder to export the cached items into." = "選擇用於存放匯出快取的資料夾。";
 "Downloading the %@ model… %@" = "正在下載 %@ 模型… %@";
 "Couldn't download the %@ model" = "%@ 模型下載失敗";
 "Upscaling pages with %@" = "正在用 %@ 超解析頁面";
@@ -3891,6 +3899,7 @@
 "Font, size, colors, line spacing, the next line and floating lyrics." = "字體、字級、顏色、行距、下一句和懸浮歌詞。";
 "The preview uses the Standard player style. Colors you leave at Default keep each style's own." = "預覽使用「標準」播放器樣式。維持「預設」的顏色會沿用各樣式自己的顏色。";
 "Word Highlight colors each word as it is sung, in lyrics timed word by word. Without it, the sung line lights up in its own color." = "逐字醒目會在逐字歌詞中把正在唱的字染上這個顏色。未設定時，目前歌詞以自己的顏色亮起。";
+"Softens the lines around the one being sung, in the Standard and Turntable styles. Off keeps every line sharp." = "讓正在唱的那句前後的歌詞變得柔和，適用於「標準」和「黑膠唱機」樣式。關閉後每一句都清晰顯示。";
 "Where lyrics show as one or two lines, the next line shows under the one being sung." = "在只顯示一兩行歌詞的地方，正在唱的歌詞下方會顯示下一句。";
 "Where lyrics show as one or two lines, such as Studio on iPhone and the player under iPad pages, the next line shows under the one being sung." = "在只顯示一兩行歌詞的地方（如 iPhone 上的「錄音室」樣式和 iPad 頁面下方的播放器），正在唱的歌詞下方會顯示下一句。";
 "Floating Lyrics" = "懸浮歌詞";
@@ -4114,6 +4123,7 @@
 "This private script is damaged, or was changed after it was encrypted." = "這個私有腳本已損毀，或在加密後被改動過。";
 /* Show Who Watched (#5976) */
 "Show Who Watched" = "顯示觀看者";
+"Show Popular Songs and Albums" = "顯示映匣熱播單曲和專輯";
 "Shows the faces of people who watched a title on Discover covers. Turn off to hide them there; a title's own page still lists who watched." = "在探索頁的封面上顯示看過該作品的人的頭像。關閉後封面上不再顯示，作品詳情頁仍可查看觀看者。";
 /* What the feedback page sends (#6010) */
 "Also sent with your feedback: the diagnostic log (only the developer sees it), and the subscription list and recently played shown under Included Details (they appear in the public issue). To leave them out, turn off Included Details and Attach Diagnostic Log before you send." = "這則意見回饋還會一併傳送：診斷日誌（僅開發者可見），以及「附帶資訊」中顯示的訂閱列表和最近播放紀錄（會出現在公開的 Issue 中）。如果不想傳送，請在傳送前關閉「附帶資訊」和「附帶診斷日誌」。";
@@ -4452,7 +4462,7 @@
 "Show Original" = "顯示原文";
 "Add Details" = "補充說明";
 "What would you like to add?" = "還想補充什麼？";
-"Added to issue #%lld." = "已補充到 #%lld。";
+"Added to issue #%@." = "已補充到 #%@。";
 "Add Pictures" = "新增圖片";
 "Next Song" = "下一首";
 "Previous Song" = "上一首";
@@ -4648,3 +4658,142 @@
 "Licensed" = "已獲授權";
 "Upcoming" = "即將連載";
 "This source lists no categories." = "這個來源沒有列出分類。";
+
+/* Holiday themes and Watch Now's holiday row */
+"Christmas" = "聖誕";
+"New Year" = "新年";
+"Spring Festival" = "新春";
+"Holiday Themes" = "節日主題";
+"Hide Holiday Row" = "隱藏節日列";
+"Holiday Subscriptions" = "節日訂閱";
+"Holiday Picks" = "節日片單";
+
+/* The Holidays tab and Holiday Page */
+"Holidays" = "節日";
+"Holiday Live TV" = "節日直播";
+"Holiday Music" = "節日音樂";
+"Holiday Page" = "節日頁面";
+"First Tab" = "第一個標籤";
+"Last Tab" = "最後一個標籤";
+"On Watch Now" = "放在立即觀看";
+"Not found in music sources" = "音樂來源裡沒有找到";
+"Play All" = "全部播放";
+"For holidays such as Christmas, New Year and the Spring Festival, the app wears the holiday's colors and decorations while it lasts, then goes back to your theme. Picking a theme below takes the holiday's off until the next one. Holiday Page puts the holiday's live TV, films and music in a Holidays tab, or in a row on Watch Now." = "在聖誕、新年、新春等節日期間，App 會換上節日的配色和裝飾，節日過後恢復你的主題。在下方選擇一個主題，可在下個節日前關閉目前的節日主題。「節日頁面」可把節日的直播、影片和音樂放在「節日」標籤頁，或放在「立即觀看」的一列裡。";
+"Check Live Sources" = "檢測直播源";
+"Not checked" = "未檢測";
+"No answer in time" = "逾時未回應";
+"%lld channels" = "%lld 個頻道";
+"No channels were found in this playlist." = "這個播放清單裡沒有找到頻道。";
+"Asks each live playlist for its channels once, a few at a time, with a short deadline. Nothing is hidden automatically." = "每個直播源只請求一次頻道清單（每次幾個、限時），不會自動隱藏任何源。";
+"Hidden playlists stay in Hide or Show Live TV, where they can be shown again." = "隱藏的播放清單仍保留在「隱藏或顯示直播」中，可在那裡重新顯示。";
+"Hide %lld Playlists?" = "隱藏 %lld 個直播源？";
+"They stay in Hide or Show Live TV, where they can be shown again." = "它們會留在「隱藏或顯示直播」中，可在那裡重新顯示。";
+"%lld not checked" = "%lld 個未檢測";
+"Hide from Playback History" = "從播放記錄中隱藏";
+"Show in Playback History" = "在播放記錄中顯示";
+"Sources in History" = "播放記錄中的來源";
+"Detail Description Follows the App's Language" = "影片介紹跟隨介面語言";
+"A film's description on its detail page is converted between Simplified and Traditional Chinese to match the app's language." = "詳情頁的影片介紹會在簡體和繁體中文之間轉換，與 App 的介面語言一致。";
+"Subtitle Priority" = "字幕優先順序";
+"English + Simplified Chinese" = "英簡中";
+"English + Traditional Chinese" = "英繁中";
+"Chinese translated from English" = "英翻中";
+"Chinese (Simplified)" = "簡中";
+"Chinese (Traditional)" = "繁中";
+"Other Subtitles" = "其他字幕";
+"Priority Order" = "優先順序";
+"Left Out" = "不參與自動選擇";
+"When a video starts and you haven't picked a subtitle for it, the first track in this order is chosen automatically. Drag a kind to move it (press and hold on Apple TV); untick one to leave it out. Reset to Standard turns automatic picking off." = "開始播放且尚未為這部影片選過字幕時，會自動依此順序選擇第一類字幕。拖曳可調整順序（Apple TV 上長按移動），取消勾選則不參與。點「還原為標準順序」會關閉自動依優先順序選擇。";
+"Hide Fast Lines" = "隱藏極速線路";
+"Hides lines labeled as fast, such as 极速 or 流畅, when another line remains. Unrecognized labels stay visible." = "有其他線路可選時，隱藏標有「極速」「流暢」等字樣的快速線路。無法辨識的線路仍會顯示。";
+"Wi-Fi Audio Quality" = "Wi-Fi 線上音質";
+"Cellular Audio Quality" = "行動數據線上音質";
+"Download Audio Quality" = "下載音質";
+"Follow Default" = "跟隨預設";
+"Per Network" = "依網路";
+"Wi-Fi" = "Wi-Fi";
+"Cellular" = "行動數據";
+"Other Network" = "其他網路";
+"Cloud Comic Libraries" = "網盤漫畫庫";
+"Add as Comic Library" = "設為漫畫庫";
+"Remove Comic Library" = "移除漫畫庫";
+"No Comics in This Folder" = "此資料夾沒有漫畫";
+"Put comic archives or folders of pictures in this folder and they show here, covered by their first page." = "把漫畫壓縮檔或圖片資料夾放進此資料夾，就會顯示在這裡，封面取第一頁。";
+"Smooth Mosaic Blocks" = "平滑馬賽克塊";
+"What's New in Earlier Versions" = "歷史版本新功能";
+"“%@” Is Already Added" = "「%@」已經加入過了";
+"%lld Files Are Already Added" = "已有 %lld 個同名檔案";
+"Replace" = "取代";
+"Keep Both" = "兩份都保留";
+"“%@” is already used by the subscription “%@”. Replace it with the new file, or keep both? Keeping both adds the new file as “%@”." = "「%@」已被訂閱「%@」使用。要用新檔案取代它，還是兩份都保留？兩份都保留會把新檔案加入為「%@」。";
+"A file named “%@” is already added. Replace it with the new file, or keep both? Keeping both adds the new file as “%@”." = "已經加入過名為「%@」的檔案。要用新檔案取代它，還是兩份都保留？兩份都保留會把新檔案加入為「%@」。";
+"These files are already added: %@. Replace them with the new files, or keep both? Keeping both adds the new files as %@." = "這些檔案已經加入過了：%@。要用新檔案取代它們，還是兩份都保留？兩份都保留會把新檔案加入為 %@。";
+"Keep Both can't rename files that a subscription picked with them uses by name: %@." = "「兩份都保留」無法替一起選取的訂閱依名稱使用的檔案改名：%@。";
+"Replace the earlier copies with the new files? Both can't be kept: the subscription picked with them uses %@ by name, so renamed copies would leave it on the earlier files." = "要用新檔案取代之前的副本嗎？無法兩份都保留：一起選取的訂閱依名稱使用 %@，改名後的副本會讓它繼續使用之前的檔案。";
+
+/* Checking a subscription before importing it (#3216) */
+"%lld sources not responding" = "%lld 個來源無回應";
+"%lld live playlists not responding" = "%lld 條直播線路無回應";
+"%lld sources and %lld live playlists not responding" = "%lld 個來源和 %lld 條直播線路無回應";
+"No channels found" = "沒有找到頻道";
+"Some items didn't respond" = "有項目沒有回應";
+"Sources Not Responding" = "無回應的來源";
+"Live Playlists Not Responding" = "無回應的直播線路";
+"Import All (%lld)" = "全部匯入（%lld）";
+"No Answer" = "無回應";
+"Responding" = "有回應";
+"Check Before Importing" = "匯入前檢測";
+"%lld more to review after this one" = "之後還有 %lld 個待選擇";
+"Asks each source and live playlist first; when any don't respond or can't be checked, you choose what to import. Files and links from other devices import as they are." = "先逐一詢問來源和直播線路；有無回應或沒能檢測的項目時，由你選擇匯入哪些。檔案和其他裝置傳來的連結照常全部匯入。";
+"%lld verified" = "%lld 項已驗證";
+"Some items weren't checked" = "有項目沒有檢測";
+"Not checked items weren't asked (the device was offline or the check stopped), so they don't count as verified. Import All brings them in; Import Verified Only leaves them out." = "未檢測的項目沒有被詢問（裝置離線或檢測已停止），不算已驗證。「全部匯入」會匯入它們，「只匯入已驗證項」不匯入。";
+"Import Verified Only (%lld)" = "只匯入已驗證項（%lld）";
+"Nothing was verified, so Import Verified Only has nothing to import." = "沒有任何項目通過驗證，「只匯入已驗證項」沒有可匯入的內容。";
+"The profile changed before the review ended, so this subscription wasn't imported." = "選擇完成前設定檔已切換，這個訂閱沒有匯入。";
+"Refreshing this subscription can bring back excluded items." = "重新整理此訂閱後，排除的項目可能會再次出現。";
+"Lock Line" = "鎖定目前線路";
+"Unlock Line" = "解除線路鎖定";
+"Forget Remembered Line" = "清除記住的線路";
+"%@ podcasts have new episodes" = "%@ 個播客有新集";
+"Search Keyword & Source…" = "搜尋詞與片源…";
+"Searching by “%@”" = "正在按「%@」搜尋";
+"Asking only %@" = "只搜尋 %@";
+"The selected source is unavailable. Choose another source or reset to default to search again." = "所選片源無法使用。請另選片源或恢復預設值後重新搜尋。";
+"Search This Title" = "搜尋這部作品";
+"Search Keyword" = "搜尋詞";
+"Up to %lld characters, on one line." = "最多 %lld 個字，且只能一行。";
+"Leave it blank to search by the title's name, %@." = "留空則按作品名「%@」搜尋。";
+"This choice lasts only until you leave Incognito." = "此選擇僅在本次無痕模式下有效。";
+"Filter Sources" = "篩選來源";
+"Sources to Ask" = "要搜尋的來源";
+"A source chosen here is the only one asked for this title, even when Sources to Search leaves it out." = "這裡選的片源會是這部作品唯一搜尋的來源，即使它不在「搜尋範圍」裡。";
+"Reset to Default" = "恢復預設";
+"This source can’t be saved. Choose another source or reset to default." = "無法儲存此片源。請另選片源或恢復預設值。";
+"The plugin runtime is busy. Wait for the current source." = "外掛執行環境忙碌中，請等候目前的來源完成請求。";
+"The source took too long to respond." = "這個來源回應逾時。";
+"Turn on %@?" = "開啟 %@？";
+"Turn off %@?" = "關閉 %@？";
+"Move %@ to the top?" = "將 %@ 移到最前？";
+"Rename “%@” to “%@”?" = "將「%@」重新命名為「%@」？";
+"Remove %@?" = "刪除 %@？";
+"Install %@?" = "安裝 %@？";
+"Write a Note" = "寫推薦語";
+"Edit Note" = "編輯推薦語";
+"Search Podcasts" = "搜尋播客";
+"Books" = "書籍";
+"Audiobooks" = "聽書";
+"Their chapters are recordings, which play in the music player." = "這些書源的章節是音訊，在音樂播放器裡播放。";
+"Asking only the sources in %@" = "只問「%@」裡的來源";
+"A source or group chosen here is the only one asked for this title, even when Sources to Search leaves it out." = "這裡選的來源或分組會是這部作品唯一搜尋的對象，即使它不在「搜尋範圍」裡。";
+"Groups" = "分組";
+"Decrease" = "減小";
+"Increase" = "增大";
+"Select a color to change it. Press and hold one to remove it." = "選擇一個顏色可更換它，按住可刪除。";
+"Light Theme" = "淺色主題";
+"Your feedback becomes a public issue on Yingxia's GitHub page, with the app and system versions, the device model and the language. Please don't include accounts or passwords." = "你的意見會作為公開問題發佈在映匣的 GitHub 頁面上，並附帶 App 與系統版本、裝置型號和語言。請勿填寫帳號或密碼。";
+"Also sent with your feedback: the subscription list and recently played shown under Included Details (they appear in the public issue). To leave them out, turn off Included Details before you send." = "這則意見回饋還會一併傳送「附帶資訊」中顯示的訂閱列表和最近播放紀錄（會出現在公開的 Issue 中）。如果不想傳送，請在傳送前關閉「附帶資訊」。";
+"Also sent with your feedback: the diagnostic log, which only the developer sees. To leave it out, turn off Attach Diagnostic Log before you send." = "這則意見回饋還會一併傳送診斷日誌（僅開發者可見）。如果不想傳送，請在傳送前關閉「附帶診斷日誌」。";
+"Recent Subscriptions" = "最近使用的訂閱";
+"Too many title details were requested from your network today. They load again after %@." = "你的網路今天請求影片詳情的次數太多了，%@ 之後恢復載入。";
+"Couldn't load this title's details." = "無法載入這部作品的詳情。";

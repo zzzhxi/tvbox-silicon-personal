@@ -589,9 +589,9 @@ struct DiscoverTVSearchView: View {
     private enum Field: Hashable { case query }
     @State private var model = DiscoverSearchModel()
     @State private var query = ""
-    @State private var filter: TMDBCatalog.Filter?
+    /// Opens with the filters the last search was left with, in this profile (#6173).
+    @State private var filter: TMDBCatalog.Filter? = DiscoverSearchMemory.filter(in: Profiles.shared.currentDefaults)
     @State private var expanded: TMDBCatalog.SearchKind?
-    @State private var keywordsShown = false
     @State private var revision = 0
     @FocusState private var focus: Field?
     private var keyword: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -630,11 +630,8 @@ struct DiscoverTVSearchView: View {
         .ignoresSafeArea(edges: .horizontal)
         .defaultFocus($focus, .query)
         .onChange(of: query) { _, value in if value.count > 100 { query = String(value.prefix(100)) } }
-        .onChange(of: filter) { _, _ in expanded = nil }
+        .onChange(of: filter) { _, value in expanded = nil; DiscoverSearchMemory.save(value, in: Profiles.shared.currentDefaults) }
         .task(id: request) { await model.load(request) }
-        .sheet(isPresented: $keywordsShown) {
-            DiscoverSearchFilters(filter: Binding(get: { current }, set: { filter = $0 }), section: .keywords).frame(width: 900)
-        }
     }
 
     // MARK: Filters
@@ -699,9 +696,14 @@ struct DiscoverTVSearchView: View {
                         }
                     }
                 }
-                Button(DiscoverFilterSection.keywords.chipTitle(filter)) { keywordsShown = true }
-                    .buttonStyle(DiscoverTVChipStyle(active: !current.keywords.isEmpty))
-                    .accessibilityIdentifier("discover.filter.section.keywords")
+                RouteLink {
+                    DiscoverSearchFilters(filter: Binding(get: { current }, set: { filter = $0 }), section: .keywords)
+                        .frame(width: 900)
+                } label: {
+                    Text(DiscoverFilterSection.keywords.chipTitle(filter))
+                }
+                .buttonStyle(DiscoverTVChipStyle(active: !current.keywords.isEmpty))
+                .accessibilityIdentifier("discover.filter.section.keywords")
                 if filter != nil {
                     Button { filter = nil } label: { Label(L10n.text("Reset Filters"), systemImage: "xmark") }
                         .buttonStyle(DiscoverTVChipStyle(active: false))

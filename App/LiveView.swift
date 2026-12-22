@@ -39,6 +39,12 @@ struct LiveView: View {
                                     Label(L10n.text("Hide or Show Live TV"), systemImage: "eye.slash")
                                 }
                                 .buttonStyle(.bordered)
+                                if !store.checkablePlaylists.isEmpty {
+                                    RouteLink { LiveSourceCheckView() } label: {
+                                        Label(L10n.text("Check Live Sources"), systemImage: "checklist")
+                                    }
+                                    .buttonStyle(.bordered)
+                                }
                                 #endif
                             }
                             // The page's full width, at its leading edge: with every playlist section folded and no
@@ -89,7 +95,12 @@ struct LiveView: View {
         .toolbar {
             // Hiding a platform, bringing one back, and adding or removing a playlist (#601, #837).
             if !store.allLiveSources.isEmpty {
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    if !store.checkablePlaylists.isEmpty {
+                        RouteLink { LiveSourceCheckView() } label: { Image(systemName: "checklist") }
+                            .accessibilityLabel(L10n.text("Check Live Sources"))
+                            .accessibilityIdentifier("live.checkSources")
+                    }
                     Button(L10n.text("Edit")) { editing = true }.accessibilityIdentifier("live.edit")
                 }
             }
@@ -1411,6 +1422,8 @@ struct LiveSourcesEditor: View {
     private let presented: Bool
     init(presented: Bool) { self.presented = presented }
     @State private var removing: SubscriptionEntry?
+    /// The page this is to `ImportConflictDialog`: a question about a picked file's name shows here only (#1682).
+    @State private var conflictPresenter = UUID()
     /// Groups folded away in the Hide or Show Live TV list, by section id, like Hide or Show Sources (#5568).
     @State private var collapsed = Set<String>()
     #if os(iOS)
@@ -1531,8 +1544,10 @@ struct LiveSourcesEditor: View {
         }
         .confirmationDialog(removeTitle, isPresented: removingShown, titleVisibility: .visible) { removeActions } message: { removeMessage }
         .copyingFileImporter(isPresented: $choosesFile, allowedContentTypes: SubscriptionFile.types, allowsMultipleSelection: true) { result in
-            Task { await store.importSubscriptionFiles(result) }
+            store.importConflicts.start(conflictPresenter) { await store.importSubscriptionFiles(result, presenter: conflictPresenter) }
         }
+        // A picked file named like one already added asks Replace or Keep Both (#1682).
+        .importConflictDialog(presenter: conflictPresenter)
         #if os(iOS)
         .sheet(isPresented: $adding) { AddSubscriptionSheet() }
         #endif

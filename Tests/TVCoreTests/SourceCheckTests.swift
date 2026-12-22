@@ -200,12 +200,12 @@ private actor Gauge {
     try await finish(check)
 
     #expect(Set(await asked.keys) == ["s1", "s3", "s4"])
-    #expect(check.done == 3)
+    #expect(check.done == 2)
     #expect(check.failing.map(\.key) == ["s3", "s4"])
     #expect(check.outcome(sites[3]) == .timedOut)
     #expect(check.outcome(sites[4]) == .failed("still down"))
     #expect(check.responding.map(\.site.key) == ["s0", "s2", "s1"])
-    #expect(check.rechecked == SourceCheck.Rechecked(responding: 1, failing: 2))
+    #expect(check.rechecked == SourceCheck.Rechecked(responding: 1, failing: 1))
     #expect(!check.isAsking(sites[1]))
 
     // A full check afterwards starts over and forgets the recheck.
@@ -220,6 +220,87 @@ private actor Gauge {
     let stranger = Site(key: "x", name: "x", type: 1, api: "https://api.example/x", raw: [:])
     check.recheck([stranger]) { _ in .working(seconds: 0.1) }
     #expect(!check.running && check.total == 0)
+}
+
+// #8332: a finished check is saved, and the next launch brings it back against the sources there are now
+// instead of starting over; sources gone since drop out, and with none left nothing is restored.
+@Test @MainActor func sourceCheckRestoresTheLatestFinishedCheck() async throws {
+    let suite = "sourceCheck.tests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let sites = (0..<4).map { Site(key: "s\($0)", name: "s\($0)", type: 1, api: "https://api.example/\($0)", raw: [:]) }
+    let origin = URL(string: "https://one.example/feed")!
+    func config(_ sites: [Site]) -> Subscription {
+        Subscription(origin: origin, importedAt: Date(), sites: sites, lives: [], raw: [:])
+    }
+    let check = SourceCheck(defaults: defaults)
+    check.start(sites, origin: origin, width: 4, deadline: 10) { site in
+        switch site.key {
+        case "s1": .failed("refused")
+        case "s3": .timedOut
+        default: .working(seconds: 0.2)
+        }
+    }
+    try await finish(check)
+
+    // s3 is gone from the subscription now; the rest come back with their answers and the deadline used.
+    let restored = SourceCheck(defaults: defaults)
+    #expect(restored.finishedAt == nil)
+    restored.restore(from: config(Array(sites.dropLast())))
+    #expect(restored.finishedAt == check.finishedAt)
+    #expect(restored.deadline == 10)
+    #expect(restored.sites.map(\.key) == ["s0", "s1", "s2"])
+    #expect(restored.failing.map(\.key) == ["s1"])
+    #expect(restored.responding.map(\.site.key) == ["s0", "s2"])
+    #expect(restored.done == restored.total)
+
+    restored.restore(from: config(sites))
+    #expect(restored.total == 4)
+    restored.restore(from: config([]))
+    #expect(restored.finishedAt == nil && restored.sites.isEmpty)
+    restored.restore(from: config(sites))
+    restored.restore(from: nil)
+    #expect(restored.finishedAt == nil && restored.outcomes.isEmpty)
+    restored.restore(from: config(sites))
+    restored.recheck(restored.failing, deadline: 30) { $0.key == "s3" ? .skipped : .timedOut }
+    try await finish(restored)
+    let retry = SourceCheck(defaults: defaults)
+    retry.restore(from: config(sites))
+    #expect(retry.done == 3 && retry.total == 4)
+    #expect(retry.timeout(for: sites[1]) == 30)
+    #expect(retry.timeout(for: sites[3]) == 10)
+    restored.recheck(restored.failing) { _ in .working(seconds: 1) }
+    try await finish(restored)
+    let next = SourceCheck(defaults: defaults)
+    next.restore(from: config(sites))
+    #expect(next.responding.count == 4)
+}
+
+@Test @MainActor func sourceCheckKeepsProfilesAndOriginalKeysSeparate() async throws {
+    let suite = "sourceCheck.tests.\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    let other = try #require(UserDefaults(suiteName: suite + ".other"))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    func part(_ name: String) throws -> Subscription {
+        let json = #"{"sites":[{"key":"x","name":"\#(name)","type":1,"api":"./api"}]}"#
+        return try Subscription.parse(Data(json.utf8), origin: URL(string: "https://\(name).example/secret")!)
+    }
+    let a = try part("a"), b = try part("b")
+    let first = try #require(Subscription.merge([a, b]))
+    let check = SourceCheck(defaults: defaults)
+    check.start(first.sites, origin: first.origin) { site in
+        site.name == "a" ? .failed("token=secret") : .working(seconds: 1)
+    }
+    try await finish(check)
+    let reversed = Subscription.merge([b, a])
+    let second = SourceCheck(defaults: other)
+    second.restore(from: reversed)
+    #expect(second.sites.isEmpty)
+    let restored = SourceCheck(defaults: defaults)
+    restored.restore(from: reversed)
+    #expect(restored.failing.map(\.name) == ["a"])
+    let data = try #require(defaults.data(forKey: "sourceCheck.latest.v1"))
+    #expect(!String(decoding: data, as: UTF8.self).contains("secret"))
 }
 
 private actor AskedKeys {
@@ -240,4 +321,24 @@ private actor Gate {
         for waiter in waiters { waiter.resume() }
         waiters = []
     }
+}
+
+@Test @MainActor func sourceCheckRestoresOnlyConclusiveAnswers() async throws {
+    let defaults = try #require(UserDefaults(suiteName: "check-\(UUID())"))
+    let sites = ["a", "b"].map { Site(key: $0, name: $0, type: 1, api: "https://example.org", raw: [:]) }
+    let config = Subscription(origin: URL(string: "https://example.org")!, importedAt: Date(), sites: sites, lives: [], raw: [:])
+    let check = SourceCheck(defaults: defaults)
+    check.start(sites, origin: config.origin) { $0.key == "a" ? .working(seconds: 1) : .skipped }
+    try await finish(check)
+    let restored = SourceCheck(defaults: defaults)
+    restored.restore(from: config)
+    #expect(restored.done == 1 && restored.total == 2)
+    check.start(sites, origin: config.origin) { _ in .skipped }
+    try await finish(check)
+    restored.restore(from: config)
+    #expect(restored.outcomes.isEmpty && restored.finishedAt == nil)
+    check.start(sites, origin: config.origin) { _ in .skipped }
+    check.stop()
+    restored.restore(from: config)
+    #expect(restored.stopped && restored.done == 0 && restored.total == 2)
 }

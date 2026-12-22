@@ -13,6 +13,7 @@ struct NovelSourcesView: View {
     @State private var adding: Set<URL> = []
     @State private var offerErrors: [URL: String] = [:]
     @State private var filter = ""
+    private let failures = RefreshFailures.shared
 
     /// The source lists the filter shows (#2740), as one list's own page filters its sources.
     private var shownLists: [NovelSourceList] {
@@ -32,7 +33,10 @@ struct NovelSourcesView: View {
         SettingsPage(title: L10n.text("Book Sources"), symbol: "text.book.closed", subtitle: about) {
             SettingsGroup(title: L10n.text("Source Lists"), footer: store.lists.isEmpty ? L10n.text("No book source lists yet.") : nil) {
                 ForEach(store.lists) { list in
-                    TVSettingsLink(title: NovelSources.title(of: list), value: count(list)) { NovelListView(url: list.address) }
+                    let failure = listFailure(list)
+                    TVSettingsLink(title: NovelSources.title(of: list), value: failure?.reason ?? count(list), warning: failure != nil) {
+                        NovelListView(url: list.address)
+                    }
                 }
             }
             if !store.lists.isEmpty {
@@ -65,8 +69,10 @@ struct NovelSourcesView: View {
                 ForEach(shownLists) { list in
                     RouteLink { NovelListView(url: list.address) } label: {
                         HStack {
+                            let failure = listFailure(list)
                             FormLabel(symbol: "text.book.closed.fill", tint: .green, title: NovelSources.title(of: list),
-                                      subtitle: L10n.text("Updated %@", list.updated.formatted(date: .abbreviated, time: .shortened)))
+                                      subtitle: failure?.reason ?? L10n.text("Updated %@", list.updated.formatted(date: .abbreviated, time: .shortened)),
+                                      warning: failure != nil)
                                 .lineLimit(1)
                             Spacer()
                             Text(count(list)).foregroundStyle(.secondary).monospacedDigit()
@@ -159,9 +165,16 @@ struct NovelSourcesView: View {
         return L10n.text("%lld of %lld on", sources.filter { keys.contains($0.key) }.count, sources.count)
     }
 
+    private func listFailure(_ list: NovelSourceList) -> SourceRefresh.Failure? { failures.failure(.bookSourceList, list.address.absoluteString) }
+
     private func refresh() {
         refreshing = true
-        Task { refreshNotice = SourceRefresh.notice(await store.refreshLists()); refreshing = false }
+        Task {
+            let failed = await store.refreshLists()
+            failures.replace([.bookSourceList], with: failed)
+            refreshNotice = SourceRefresh.notice(failed)
+            refreshing = false
+        }
     }
 }
 
@@ -202,11 +215,13 @@ struct NovelListView: View {
 
     var body: some View {
         #if os(tvOS)
-        TVSettingsSubpage(symbol: "text.book.closed", title: store.title(of: url), subtitle: L10n.text("%lld sources", sources.count)) {
+        TVSettingsListPage(symbol: "text.book.closed", title: store.title(of: url), subtitle: L10n.text("%lld sources", sources.count)) {
             // Like a subscription's: a name of the viewer's own instead of the address's (#1099).
             SettingsGroup {
                 TVSettingsField(title: L10n.text("Name"), text: Binding(get: { name }, set: { name = $0; store.renameList(url, to: $0) }), prose: true,
                                 emptyValue: NovelSources.title(of: url))
+                // A list can hold thousands; its switches came after 158 Downs (QA, 12-22).
+                TVSettingsField(title: L10n.text("Search Sources"), text: $filter, prose: true, emptyValue: L10n.text("All"))
             }
             SettingsGroup(footer: message) {
                 TVSettingsAction(title: L10n.text("Turn All On")) { store.setEnabled(true, sources.map(\.key)) }
@@ -219,16 +234,22 @@ struct NovelListView: View {
             }
             if !signing.isEmpty {
                 SettingsGroup(title: L10n.text("Sign In"), footer: L10n.text("These sources can sign in to an account on their website.")) {
-                    ForEach(signing) { source in TVSettingsLink(title: source.name) { NovelSignInView(source: source) } }
+                    TVSettingsColumns {
+                        ForEach(signing) { source in TVSettingsLink(title: source.name) { NovelSignInView(source: source) } }
+                    }
                 }
             }
             SettingsGroup {
-                ForEach(sources) { source in
-                    let on = store.enabledKeys.contains(source.key)
-                    Button { store.setEnabled(!on, [source.key]) } label: {
-                        TVSettingsRowLabel(title: source.name, detail: detail(source), value: on ? L10n.text("On") : L10n.text("Off"))
+                // Lazy: a list can hold thousands of sources (2,126 in one, owner 12-22), and drawing every row at once
+                // froze the page as it opened.
+                TVSettingsColumns {
+                    ForEach(sources) { source in
+                        let on = store.enabledKeys.contains(source.key)
+                        Button { store.setEnabled(!on, [source.key]) } label: {
+                            TVSettingsRowLabel(title: source.name, detail: detail(source), value: on ? L10n.text("On") : L10n.text("Off"))
+                        }
+                        .glassRow()
                     }
-                    .glassRow()
                 }
             }
             SettingsGroup {
@@ -332,6 +353,11 @@ struct NovelSignInView: View {
     var body: some View {
         #if os(tvOS)
         TVSettingsSubpage(symbol: "person.crop.circle", title: source.name, subtitle: URL(string: source.key)?.host() ?? source.key) {
+            // Always one row to focus: a page of only text gave Back nothing to leave from, so it quit the app (owner, 12-22).
+            SettingsGroup {
+                TVSettingsToggle(title: L10n.text("Use This Source"), isOn: Binding(get: { store.enabledKeys.contains(source.key) },
+                                                                                    set: { store.setEnabled($0, [source.key]) }))
+            }
             if let form { tvForm(form) }
             else if let loadError { SettingsGroup(footer: loadError) { TVSettingsAction(title: L10n.text("Retry")) { Task { await load() } } } }
             else { ProgressView() }

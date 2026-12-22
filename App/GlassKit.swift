@@ -331,6 +331,12 @@ extension View {
     #endif
 
     #if os(iOS)
+    /// Keep the canvas from `blendingTabBar` visible at the scroll edge so posters don't show through
+    /// the tab bar (#2254, #8378). The floating bar on iOS 26 has its own material.
+    @ViewBuilder func opaqueTabBar() -> some View {
+        if #available(iOS 26, *) { self } else { toolbarBackground(.visible, for: .tabBar) }
+    }
+
     /// iOS 26: the tab bar shrinks to the current tab while scrolling down, unless switched off in Settings.
     @ViewBuilder func minimizesTabBarOnScroll(_ enabled: Bool) -> some View {
         if #available(iOS 26, *) { tabBarMinimizeBehavior(enabled ? .onScrollDown : .never) } else { self }
@@ -721,8 +727,16 @@ struct Backdrop: View {
         return Color(light: light, dark: dark)
     }
     var body: some View {
-        // Flat canvas in the colour theme (Classic: navy / cool white); artwork supplies the rest of the colour.
-        ThemeCanvas(palette: ColorThemes.shared.current.palette, dark: scheme == .dark).ignoresSafeArea()
+        // Flat canvas in the colour theme (Classic: navy / cool white); artwork supplies the rest of the colour. A
+        // holiday theme scatters its ornaments over it.
+        let theme = ColorThemes.shared.current
+        ThemeCanvas(palette: theme.palette, dark: scheme == .dark)
+            .overlay {
+                if let festival = theme.festival, Festivals.shared.drawsOrnaments(theme) {
+                    FestivalOrnaments(style: festival, dark: scheme == .dark)
+                }
+            }
+            .ignoresSafeArea()
     }
 }
 
@@ -1008,6 +1022,9 @@ struct LiftButtonStyle: ButtonStyle {
         @State private var hovering = false
         var body: some View {
             configuration.label
+                // The whole card takes the tap: a glass panel over a clear colour takes none, so a row answered only on
+                // its words and its chevron (#8673).
+                .contentShape(Rectangle())
                 .environment(\.iconActive, configuration.isPressed || hovering)
                 .opacity(configuration.isPressed ? 0.72 : (hovering ? 0.88 : 1))
                 .animation(.smooth(duration: 0.22), value: hovering)
@@ -1058,10 +1075,16 @@ struct StatusNotice: View {
     let text: String
     var symbol: String = "exclamationmark.triangle.fill"
     var tint: Color = Brand.amber
+    /// A chevron at the end, for a notice that opens the details.
+    var disclosure = false
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: symbol).foregroundStyle(tint)
             Text(text).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+            if disclosure {
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
         }
         .font(.subheadline)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1245,6 +1268,9 @@ struct Chip: View {
     var read = false
     /// Started and stopped partway, such as the episode watched last (#7263): a thin line under the title.
     var progress: Double? = nil
+    /// How many lines a long name may take, and whether it starts at the leading edge (wide chips in columns).
+    var lines = 1
+    var leading = false
     let action: () -> Void
     @Environment(\.stripDrag) private var drag
     #if os(tvOS)
@@ -1261,18 +1287,39 @@ struct Chip: View {
                 if let subtitle {
                     VStack(spacing: 0) { Text(title).lineLimit(1); EpisodeFileDetail(detail: subtitle) }
                 } else {
-                    Text(title).lineLimit(1).opacity(read && !selected ? 0.6 : 1)
+                    Text(title).lineLimit(lines).multilineTextAlignment(leading ? .leading : .center).opacity(read && !selected ? 0.6 : 1)
                 }
                 if let dot { Image(systemName: "circle.fill").font(.system(size: 12)).foregroundStyle(dot) }
-            }.padding(.horizontal, 4).frame(maxWidth: fill ? .infinity : nil)
+            }.padding(.horizontal, 4).frame(maxWidth: fill ? .infinity : nil, alignment: leading ? .leading : .center)
             // In the chip's bottom padding, in its text colour (the accent's text on the selection, black on focus).
             .overlay(alignment: .bottom) { if let progress { EpisodeProgressLine(progress: progress).offset(y: Self.progressDrop) } }
         }.accessibilityAddTraits(selected ? [.isSelected] : [])
         #if os(tvOS)
-        button.buttonStyle(TVChipStyle(selected: selected))
+        // A wide chip grows less, or it would run over the one beside it.
+        button.buttonStyle(TVChipStyle(selected: selected, lift: leading ? 1.025 : 1.06))
         #else
         button.buttonStyle(FilterChipStyle(selected: selected))
         #endif
+    }
+}
+
+/// A button's label that keeps the width of its widest wording, so turning Favorite into Saved never moves the buttons
+/// beside it.
+struct SteadyLabel: View {
+    let title: String
+    let symbol: String
+    /// Every wording and symbol the button can show.
+    let options: [(title: String, symbol: String)]
+    var body: some View {
+        ZStack {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                Label(option.title, systemImage: option.symbol).hidden()
+            }
+            Label(title, systemImage: symbol)
+        }
+        .lineLimit(1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
     }
 }
 
@@ -1487,6 +1534,58 @@ private final class PosterBitmap: @unchecked Sendable {
     }
 }
 
+/// A cover's file: from the disk cache, else fetched the way its address needs. The posters and the heroes' full-width
+/// covers (`DiscoverPainter`) share it: a hero that fetched its own came up blank for seconds on each launch (#8715).
+struct PosterFile {
+    let data: Data
+    /// Puts a fetched file in the disk cache, once it turned out to be a picture.
+    let keep: @Sendable () -> Void
+
+    static func load(_ url: URL, headers: [String: String]) async throws -> PosterFile {
+        try await load(PosterResource(url: url, headers: headers), pixels: PosterLoader.standardPixels)
+    }
+
+    fileprivate static func load(_ resource: PosterResource, pixels: Int) async throws -> PosterFile {
+        let disk = MediaCache.shared
+        let ticket = disk.ticket()
+        // An inline cover (`data:`) is its own data: it stays out of the disk cache, whose index would keep all of it
+        // as the entry's scope (#4449).
+        let inline = PosterResource.isInline(resource.url)
+        let scope = inline ? "" : PosterResource.artworkScope(resource.url)
+        let cached = inline ? nil : disk.data(for: resource.cacheKey, kind: .artwork, scope: scope)
+        let data: Data
+        if let cached { data = cached }
+        else if inline { data = try await HTTPClient().get(resource.url).0 }
+        // Saved songs keep their covers, for listening with no connection.
+        else if let saved = try? Data(contentsOf: MusicDownloadLibrary.artworkFile(for: resource.url)) { data = saved }
+        // A cover from the listener's own server (signed in here, never in the address) or from a local file.
+        else if MusicOwnArtwork.handles(resource.url) {
+            guard let own = await MusicOwnArtwork.data(for: resource.url, side: Int(pixels)) else { throw URLError(.fileDoesNotExist) }
+            data = own
+        }
+        // A JavaScript source's own proxy address (`getProxy()`): its script fetches the picture, and decrypts an
+        // encrypted site's, only now that it is shown; cached on disk like any other cover after (SpiderProxy).
+        else if let answered = try await SpiderProxy.data(for: resource.url) { data = answered }
+        else {
+            // An Emby, Jellyfin or Plex poster gets its server's token here, as a header: never in the address.
+            let token = await MediaServerArtwork.headers(for: resource.url)
+            var headers = resource.headers.merging(token) { own, _ in own }
+            // A mobile Safari one (`mobileUserAgent`), unless the resource names its own.
+            if !headers.keys.contains(where: { $0.caseInsensitiveCompare("User-Agent") == .orderedSame }) {
+                headers["User-Agent"] = PosterLoader.mobileUserAgent
+            }
+            // TMDB and Douban covers through Yingxia's Worker (MetadataProxy), from their own host when it fails.
+            let routed = MetadataProxy.route(resource.url)
+            if routed != resource.url, let proxied = try? await HTTPClient().get(routed, headers: headers).0 { data = proxied }
+            else { data = try await HTTPClient().get(resource.url, headers: headers).0 }
+        }
+        return PosterFile(data: data) {
+            guard cached == nil, !inline else { return }
+            disk.store(data, for: resource.cacheKey, kind: .artwork, scope: scope, ttl: 30 * 86400, ticket: ticket)
+        }
+    }
+}
+
 private actor PosterLoader {
     static let shared = PosterLoader()
     /// NSCache is safe to use from any thread, which `cached` does.
@@ -1562,40 +1661,8 @@ private actor PosterLoader {
         if let image = cache.object(forKey: key) { return image }
         if let task = pending[id] { return try await task.value }
         let task = Task {
-            let disk = MediaCache.shared
-            let ticket = disk.ticket()
-            // An inline cover (`data:`) is its own data: it stays out of the disk cache, whose index would keep all of it
-            // as the entry's scope (#4449).
-            let inline = PosterResource.isInline(resource.url)
-            let scope = inline ? "" : PosterResource.artworkScope(resource.url)
-            let cached = inline ? nil : disk.data(for: resource.cacheKey, kind: .artwork, scope: scope)
-            let data: Data
-            if let cached { data = cached }
-            else if inline { data = try await HTTPClient().get(resource.url).0 }
-            // Saved songs keep their covers, for listening with no connection.
-            else if let saved = try? Data(contentsOf: MusicDownloadLibrary.artworkFile(for: resource.url)) { data = saved }
-            // A cover from the listener's own server (signed in here, never in the address) or from a local file.
-            else if MusicOwnArtwork.handles(resource.url) {
-                guard let own = await MusicOwnArtwork.data(for: resource.url, side: Int(pixels)) else { throw URLError(.fileDoesNotExist) }
-                data = own
-            }
-            // A JavaScript source's own proxy address (`getProxy()`): its script fetches the picture, and decrypts an
-            // encrypted site's, only now that it is shown; cached on disk like any other cover after (SpiderProxy).
-            else if let answered = try await SpiderProxy.data(for: resource.url) { data = answered }
-            else {
-                // An Emby, Jellyfin or Plex poster gets its server's token here, as a header: never in the address.
-                let token = await MediaServerArtwork.headers(for: resource.url)
-                var headers = resource.headers.merging(token) { own, _ in own }
-                // A mobile Safari one (`mobileUserAgent`), unless the resource names its own.
-                if !headers.keys.contains(where: { $0.caseInsensitiveCompare("User-Agent") == .orderedSame }) {
-                    headers["User-Agent"] = Self.mobileUserAgent
-                }
-                // TMDB and Douban covers through Yingxia's Worker (MetadataProxy), from their own host when it fails.
-                let routed = MetadataProxy.route(resource.url)
-                if routed != resource.url, let proxied = try? await HTTPClient().get(routed, headers: headers).0 { data = proxied }
-                else { data = try await HTTPClient().get(resource.url, headers: headers).0 }
-            }
-            guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+            let file = try await PosterFile.load(resource, pixels: pixels)
+            guard let source = CGImageSourceCreateWithData(file.data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
                   let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
                     kCGImageSourceCreateThumbnailWithTransform: true,
@@ -1604,9 +1671,7 @@ private actor PosterLoader {
                   ] as CFDictionary) else {
                 throw NSError(domain: "PosterLoader", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid poster image"])
             }
-            if cached == nil, !inline {
-                disk.store(data, for: resource.cacheKey, kind: .artwork, scope: scope, ttl: 30 * 86400, ticket: ticket)
-            }
+            file.keep()
             return PosterBitmap(image)
         }
         pending[id] = task
@@ -1637,14 +1702,6 @@ struct PosterImage: View {
     @State private var bitmap: PosterBitmap?
     #if os(macOS)
     @Environment(\.displayScale) private var displayScale
-    #endif
-    #if os(tvOS)
-    @Environment(\.coverOverlays) private var overlays
-    @Environment(\.displayScale) private var displayScale
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.locale) private var locale
-    @Environment(\.layoutDirection) private var layoutDirection
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #endif
     private var resource: PosterResource? { url.map { PosterResource(url: $0, headers: headers) } }
     /// The cover the loader held when the task ran, kept here without drawing the view again. The loader's memory
@@ -1779,31 +1836,12 @@ struct PosterImage: View {
     /// One image, cropped to the frame and never clipped: a borderless button lifts the first image in its label and
     /// draws the glass rim around it, which a clip would cut off, as on Discover's covers.
     private func artwork(_ bitmap: PosterBitmap?) -> some View {
-        GeometryReader { proxy in
-            Image(decorative: baked(Self.cover(bitmap?.image, proxy.size), proxy.size), scale: 1).resizable()
-                .overlay { if bitmap == nil, let symbol { Image(systemName: symbol).font(.title2).foregroundStyle(.white.opacity(0.55)) } }
-                .preference(key: CardCoverHeightKey.self, value: proxy.size.height)
-        }
+        TVCoverImage(image: bitmap?.image, symbol: symbol)
     }
 
     static let placeholder: CGImage = UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { context in
         UIColor(white: 0.2, alpha: 1).setFill(); context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
     }.cgImage!
-
-    /// The cover with its `coverOverlay`s painted in, so the lift moves, grows and tilts them with the artwork.
-    private func baked(_ cover: CGImage, _ size: CGSize) -> CGImage {
-        guard !overlays.isEmpty, size.width > 0, size.height > 0 else { return cover }
-        let renderer = ImageRenderer(content: ZStack {
-            Image(decorative: cover, scale: 1).resizable()
-            CoverOverlayLayers(overlays: overlays)
-        }
-        .frame(width: size.width, height: size.height)
-        .environment(\.colorScheme, colorScheme).environment(\.locale, locale)
-        .environment(\.layoutDirection, layoutDirection).environment(\.dynamicTypeSize, dynamicTypeSize)
-        .environment(\.bakingCover, true))
-        renderer.scale = displayScale
-        return renderer.cgImage ?? cover
-    }
 
     /// The middle of the image at the frame's shape, as a fill would show it.
     static func cover(_ image: CGImage?, _ size: CGSize) -> CGImage {
@@ -1829,6 +1867,44 @@ struct PosterImage: View {
     #endif
 }
 
+#if os(tvOS)
+/// A cover as the card button lifts it on Apple TV: one image cropped to the frame, with its `coverOverlay`s (badges)
+/// painted in, so they grow and tilt with it. `PosterImage` draws with it, and so do covers loaded another way.
+struct TVCoverImage: View {
+    let image: CGImage?
+    /// Shown while there is no image.
+    var symbol: String? = nil
+    @Environment(\.coverOverlays) private var overlays
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.locale) private var locale
+    @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    var body: some View {
+        GeometryReader { proxy in
+            Image(decorative: baked(PosterImage.cover(image, proxy.size), proxy.size), scale: 1).resizable()
+                .overlay { if image == nil, let symbol { Image(systemName: symbol).font(.title2).foregroundStyle(.white.opacity(0.55)) } }
+                .preference(key: CardCoverHeightKey.self, value: proxy.size.height)
+        }
+    }
+
+    /// The cover with its `coverOverlay`s painted in, so the lift moves, grows and tilts them with the artwork.
+    private func baked(_ cover: CGImage, _ size: CGSize) -> CGImage {
+        guard !overlays.isEmpty, size.width > 0, size.height > 0 else { return cover }
+        let renderer = ImageRenderer(content: ZStack {
+            Image(decorative: cover, scale: 1).resizable()
+            CoverOverlayLayers(overlays: overlays)
+        }
+        .frame(width: size.width, height: size.height)
+        .environment(\.colorScheme, colorScheme).environment(\.locale, locale)
+        .environment(\.layoutDirection, layoutDirection).environment(\.dynamicTypeSize, dynamicTypeSize)
+        .environment(\.bakingCover, true))
+        renderer.scale = displayScale
+        return renderer.cgImage ?? cover
+    }
+}
+#endif
+
 struct PosterCard: View {
     let name: String
     let poster: URL?
@@ -1842,10 +1918,14 @@ struct PosterCard: View {
     var shape: Double = CoverShape.poster
     /// Told the loaded cover's own shape, for a list that works out its covers' shape from them.
     var measured: ((Double) -> Void)? = nil
+    /// On Apple TV, a title longer than its two lines moves up through them while the card has focus, so the whole of
+    /// it can be read (#6807). Only Global Search asks for it; everywhere else the card is as it was.
+    var scrollsLongTitle = false
     init(name: String, poster: URL?, headers: [String: String] = [:], remarks: String = "", symbol: String = "film",
-         badges: [MediaBadge] = [], shape: Double = CoverShape.poster, measured: ((Double) -> Void)? = nil) {
+         badges: [MediaBadge] = [], shape: Double = CoverShape.poster, scrollsLongTitle: Bool = false,
+         measured: ((Double) -> Void)? = nil) {
         self.name = name; self.poster = poster; self.headers = headers; self.remarks = remarks; self.symbol = symbol
-        self.badges = badges; self.shape = shape; self.measured = measured
+        self.badges = badges; self.shape = shape; self.scrollsLongTitle = scrollsLongTitle; self.measured = measured
     }
     init(video: Video, shape: Double = CoverShape.poster, measured: ((Double) -> Void)? = nil) {
         name = video.displayName; poster = video.poster; headers = video.posterHeaders; remarks = video.displayRemarks
@@ -1882,8 +1962,12 @@ struct PosterCard: View {
             // card of a row takes the height of the row's tallest title, so what is under the titles stays level. A
             // title too long for two lines is still cut in the middle, not at the tail: the season number usually sits
             // at the end of the title (#3244). Leading, because a button centres its label's wrapped lines.
-            Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                .lineLimit(2).truncationMode(.middle).multilineTextAlignment(.leading).cardCaption()
+            Text(name).font(Self.titleFont).foregroundStyle(.primary)
+                .lineLimit(2).truncationMode(.middle).multilineTextAlignment(.leading)
+                #if os(tvOS)
+                .modifier(FocusedTitleScroll(name: name, font: Self.titleFont, enabled: scrollsLongTitle))
+                #endif
+                .cardCaption()
                 .background {
                     if titleRows != nil {
                         GeometryReader { proxy in
@@ -1900,10 +1984,77 @@ struct PosterCard: View {
                 .frame(minHeight: titleRow.flatMap { titleRows?[$0] }, alignment: .top)
         }
     }
+    private static let titleFont = Font.subheadline.weight(.semibold)
     private var measuredAspect: Binding<CGFloat?>? {
         measured.map { tell in Binding(get: { nil }, set: { if let aspect = $0 { tell(Double(aspect)) } }) }
     }
 }
+
+#if os(tvOS)
+/// A poster title too long for its two lines, while its card has focus on Apple TV (#6807): the whole title, wrapped at
+/// the card's width, takes the two lines' place and moves up through them, holds at its end and goes back, for as long
+/// as the card keeps focus. The card's own focus look (the cover's lift, the captions moving down with it) is the
+/// system's as before; the title moves inside the same two lines, so the grid's rows and the levelled titles under the
+/// covers don't change height and the remote's focus doesn't jump. The two-line title stays in the layout, hidden, so
+/// the row is measured as before. With Reduce Motion the title stays still, cut in the middle as before.
+private struct FocusedTitleScroll: ViewModifier {
+    let name: String
+    let font: Font
+    let enabled: Bool
+    @Environment(\.isFocused) private var focused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown: CGFloat = 0
+    @State private var whole: CGFloat = 0
+    @State private var offset: CGFloat = 0
+    /// Built only for the card in focus, so a page of results lays out no second title per card.
+    private var active: Bool { enabled && focused && !reduceMotion }
+    private var scroll: TitleScroll? { active ? TitleScroll(titleHeight: Double(whole), shownHeight: Double(shown)) : nil }
+    @ViewBuilder func body(content: Content) -> some View {
+        if enabled {
+            content
+                .opacity(scroll == nil ? 1 : 0)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shown = $0 }
+                .overlay {
+                    if active {
+                        // Takes the two lines' size; the whole title inside is as tall as it wraps, and is clipped to them.
+                        Color.clear.overlay(alignment: .topLeading) {
+                            Text(name).font(font).foregroundStyle(.primary).multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { whole = $0 }
+                                .offset(y: offset)
+                        }
+                        .clipped()
+                        .opacity(scroll == nil ? 0 : 1)
+                        // The hidden two-line title already tells VoiceOver the whole name.
+                        .accessibilityHidden(true)
+                    }
+                }
+                .task(id: scroll) { await run(scroll) }
+                // A short fade between the cut title and the whole one, not a jump.
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: scroll == nil)
+        } else {
+            content
+        }
+    }
+    /// Rounds of: the start held, the move up, the end held, the way back. Losing focus cancels it and puts the title
+    /// back at its start at once.
+    @MainActor private func run(_ scroll: TitleScroll?) async {
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) { offset = 0 }
+        guard let scroll else { return }
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(TitleScroll.leadIn))
+            if Task.isCancelled { break }
+            withAnimation(.linear(duration: scroll.duration)) { offset = -scroll.distance }
+            try? await Task.sleep(for: .seconds(scroll.duration + TitleScroll.hold))
+            if Task.isCancelled { break }
+            withAnimation(.easeInOut(duration: TitleScroll.back)) { offset = 0 }
+            try? await Task.sleep(for: .seconds(TitleScroll.back))
+        }
+    }
+}
+#endif
 
 extension View {
     /// Text selection where the platform supports it (not tvOS).

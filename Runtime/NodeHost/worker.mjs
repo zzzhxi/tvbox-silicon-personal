@@ -1,9 +1,11 @@
 // One CatPawOpen bundle, in a worker thread of its own (main.mjs starts it). The worker has its own V8 heap with a
 // limit: a bundle that runs out of memory ends only this thread, where in the host's own isolate it aborted the app.
+import childProcess, { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
-import { createRequire } from 'node:module';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { parentPort, workerData } from 'node:worker_threads';
 import { Readable } from 'node:stream';
 import { inspect } from 'node:util';
@@ -44,6 +46,24 @@ Readable.from = function (iterable, options) {
     }
     return originalReadableFrom.call(this, iterable, options);
 };
+// An app can't start processes on iOS or tvOS (Node calls both 'ios'). On tvOS libuv refuses before it sets up the process
+// handle, and Node then closes that handle, which aborts the whole app (uv_close, core.c:234) as soon as a bundle tries
+// (#8220). So Node never gets that far: the bundle sees the error it would get from a refused start.
+if (process.platform === 'ios') {
+    ChildProcess.prototype.spawn = ({ file }) => {
+        throw Object.assign(new Error(`spawn ${file} ENOSYS`), { errno: -78, code: 'ENOSYS', syscall: `spawn ${file}`, path: file });
+    };
+    // The synchronous starters never reach that prototype: they go straight to Node's internal binding, so a bundle
+    // probing with one of them would still abort the app on tvOS. Replace those exports too; syncing the builtin ESM
+    // exports makes a bundle's `import { spawnSync } from 'node:child_process'` see the replacement as well, where
+    // it would otherwise keep the original function.
+    for (const name of ['spawnSync', 'execSync', 'execFileSync']) {
+        childProcess[name] = file => {
+            throw Object.assign(new Error(`${name} ${file} ENOSYS`), { errno: -78, code: 'ENOSYS', syscall: `${name} ${file}`, path: file });
+        };
+    }
+    syncBuiltinESMExports();
+}
 
 // drpy-node's `ENV`: the app's drive sign-ins by key (Sources/TVCore/DriveAccess.swift; keep these keys in step), only
 // those the source's subscription may read, which each call brings in its `x-yingxia-drives` header. A key read without
@@ -83,6 +103,30 @@ globalThis.ENV = Object.freeze({
 // A bundle's `start(config)` builds a Fastify app on the server `catServerFactory` makes, then lists its
 // sources at GET /config and serves each at POST /spider/<key>/<type>/{init,home,category,detail,play,search}.
 let server, previousPort = 0;
+// Servers a bundle opens itself beside that one, such as the one its drive lines' files play from
+// (http://127.0.0.1:<port>/s/<file>.mkv, #8691), and where each listens. The bundle hands out that port for as long as
+// it runs, so once iOS has taken the sockets they listen again on the same one.
+const ownServers = new Map();
+const listenOn = net.Server.prototype.listen;
+net.Server.prototype.listen = function (...args) {
+    if (!ownServers.has(this)) {
+        ownServers.set(this, null);
+        this.on('listening', () => { const at = this.address(); ownServers.set(this, at?.port ? { port: at.port, host: at.address } : null); });
+        this.on('close', () => ownServers.delete(this));
+    }
+    return listenOn.apply(this, args);
+};
+function relistenOwn(own, at, attempt = 1) {
+    const settled = () => { own.off('error', failed); own.off('listening', settled); };
+    const failed = error => {
+        settled();
+        if (attempt < 5) setTimeout(() => relistenOwn(own, at, attempt + 1), 100 * attempt);
+        else log('CATPAW_RELISTEN', at.port, error.message);
+    };
+    own.once('error', failed);
+    own.once('listening', settled);
+    try { own.close(); listenOn.call(own, at); } catch (error) { failed(error); }
+}
 const requests = new Map();
 const finished = new Map();
 function finishedRequest(id, cancelledBeforeStart = false) {
@@ -154,6 +198,7 @@ parentPort.on('message', message => {
     }
     // iOS took the app's listening sockets back while it was suspended: listen on a new port.
     if (message.relisten) {
+        for (const [own, at] of ownServers) if (own !== server && at && own.listening) relistenOwn(own, at);
         const answer = reply => parentPort.postMessage({ relistened: message.relisten, ...reply });
         if (!server || !previousPort) { answer({ pending: true }); return; }
         const oldPort = previousPort;

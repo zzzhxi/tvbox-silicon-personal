@@ -11,6 +11,19 @@ import MediaPlayer
 #endif
 import TVCore
 
+extension Store {
+    /// A video parked in Picture in Picture still needs its source and Now Playing after its screen closes (#8375).
+    var videoFloats: Bool {
+        #if os(iOS)
+        FloatingPlayback.shared.parked != nil
+        #elseif os(tvOS)
+        TVFloatingPlayback.shared.parked != nil
+        #else
+        false
+        #endif
+    }
+}
+
 struct PicturePresentation: Equatable {
     var fill = VideoFill.fit
     var aspect = PictureAspect.original
@@ -2497,6 +2510,8 @@ enum MacPlayerWindowSize: String, CaseIterable, Sendable {
             target.collectionBehavior = [.fullScreenPrimary]
             target.backgroundColor = .black
             target.titlebarAppearsTransparent = true
+            // No separator line under the title bar: in full screen it read as a black strip across the top (#8309).
+            target.titlebarSeparatorStyle = .none
             target.titleVisibility = .hidden
             target.isMovableByWindowBackground = true
             target.center()
@@ -2574,6 +2589,16 @@ enum MacPlayerWindowSize: String, CaseIterable, Sendable {
     }
 
     func windowWillStartLiveResize(_ notification: Notification) { window?.startsDrag() }
+
+    /// Full screen is the picture alone: the menu bar and the title bar slide away until the pointer
+    /// reaches the top, instead of leaving a black strip across it (#8309).
+    func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions) -> NSApplication.PresentationOptions {
+        var options = proposedOptions
+        options.remove(.hideMenuBar)
+        if options.contains(.hideDock) { options.remove(.autoHideDock) }
+        else { options.insert(.autoHideDock) }
+        return options.union([.fullScreen, .autoHideMenuBar, .autoHideToolbar])
+    }
 
     func windowDidExitFullScreen(_ notification: Notification) {
         if pipWindow.didExitFullScreen() == .hideWindow { window?.orderOut(nil) }
@@ -4256,10 +4281,25 @@ extension Store {
     session.catalogDanmaku.enabled = UserDefaults.standard.object(forKey: DanmakuPreference.key) == nil
         || UserDefaults.standard.bool(forKey: DanmakuPreference.key)
     if !resuming { session.start(channel, livePlaylist: store.liveLineup?.position(of: channel) != nil) }
-    session.onPlaybackEnded = { [weak store] in
+    session.onPlaybackEnded = { [weak store, weak session] in
         guard channel.replay == nil, let store, store.autoPlayNext else { return }
-        if let file = store.nextFile(after: channel) { store.playing = file }
-        else if let next = store.nextEpisode(after: channel) { store.selectEpisode(next, from: channel) }
+        let file = store.nextFile(after: channel)
+        let next = store.nextEpisode(after: channel)
+        #if os(tvOS)
+        let leaves = session?.isLive == false && store.playing == channel && store.catalog(for: channel).map { catalog in
+            channel.historyContext?.episode(in: catalog.playlist.episodes) != nil
+        } == true
+        #else
+        let leaves = false
+        #endif
+        switch PlaybackEnd.decision(hasNextFile: file != nil, hasNextEpisode: next != nil,
+                                    autoPlayNext: store.autoPlayNext, leavesAtEnd: leaves) {
+        case .nextFile: if let file { store.playing = file }
+        case .nextEpisode: if let next { store.selectEpisode(next, from: channel) }
+        // Apple TV: the last episode ended, so return to the page the player opened from (the detail page, #8293).
+        case .exit: store.playing = nil
+        case .stay: break
+        }
     }
     // Near the end the next episode is resolved and queued, so it plays on without stopping to load.
     session.playsOn = { [weak store] in channel.replay == nil && store?.autoPlayNext == true }
@@ -4272,15 +4312,12 @@ extension Store {
             if session.duration > 0 { return store.resolveNextAhead(after: channel, duration: session.duration) }
         }
     }
-    // Playback past the chosen progress begins fetching the next episode's beginning, as Senplayer's precache
-    // does, and resolves it for the queue and Next, too.
+    // Check both the short episode's early prefix and the full, skip-aware precache on the same tick.
     Task { [weak store, weak session] in
-        while let store, let session, store.playing == channel, store.precacheNext, store.autoPlayNext {
-            if session.duration > 0, session.position >= session.duration * Double(store.precacheProgress) / 100 {
-                store.precacheNextAhead(after: channel, position: session.position, duration: session.duration,
-                                        bytesPerSecond: session.transfer.required)
-            }
-            try? await Task.sleep(for: .seconds(5))
+        while let store, let session, store.playing == channel, store.precacheNext {
+            store.precacheNextAhead(after: channel, position: session.position, duration: session.duration,
+                                    skip: session.skipSettings, bytesPerSecond: session.transfer.required)
+            try? await Task.sleep(for: .seconds(StreamPrecache.checkInterval))
         }
     }
     session.upcomingEpisode = { [weak store] in await store?.upcomingEpisode(after: channel) }
@@ -4485,7 +4522,7 @@ struct PlaybackBadges: View {
         if pictures.isEmpty {
             PlaybackTagRow(tags: shown, style: style, incognito: Incognito.shared.isOn)
         } else {
-            PlaybackBadgeRow(badges: pictures, scale: style.size.scale, incognito: Incognito.shared.isOn)
+            PlaybackBadgeRow(badges: pictures, tags: shown, style: style, incognito: Incognito.shared.isOn)
         }
     }
 
@@ -4506,16 +4543,29 @@ struct PlaybackBadges: View {
     }
 }
 
-/// A badge pack's pictures in a row, each about as tall as a tag's capsule, in place of the tags.
+/// A badge pack's pictures in a row, each about as tall as a tag's capsule, in place of the tags. `tags` stand
+/// in when not one picture loads (its host blocked or down): the row stayed blank (#8545).
 struct PlaybackBadgeRow: View {
     let badges: [BadgePack.Badge]
-    var scale = 1.0
+    let tags: [PlaybackInfo.Tag]
+    let style: PlaybackTagStyle
     var incognito = false
+    /// The pictures that didn't load; asked for again the next time the row appears.
+    @State private var missing: Set<URL> = []
 
     var body: some View {
+        if badges.allSatisfy({ missing.contains($0.image) }) {
+            PlaybackTagRow(tags: tags, style: style, incognito: incognito)
+        } else {
+            row
+        }
+    }
+
+    private var row: some View {
+        let scale = style.size.scale
         // Each badge on its own small tile, apart from the others (spacing 0: tiles never blend);
         // glass, unless Classic controls, where the tile is just the picture and its shadow.
-        GlassGroup(spacing: 0) {
+        return GlassGroup(spacing: 0) {
             HStack(spacing: Metrics.spacing * scale) {
                 if incognito {
                     Image(systemName: "eye.slash").font(.system(size: Metrics.height * 0.6 * scale, weight: .semibold))
@@ -4523,7 +4573,8 @@ struct PlaybackBadgeRow: View {
                         .accessibilityLabel(AppSection.incognito.title).accessibilityIdentifier("player.incognito")
                 }
                 ForEach(badges, id: \.self) { badge in
-                    BadgePicture(url: badge.image, height: Metrics.height * scale, scale: scale).accessibilityLabel(badge.name)
+                    BadgePicture(url: badge.image, height: Metrics.height * scale, scale: scale) { missing.insert(badge.image) }
+                        .accessibilityLabel(badge.name)
                 }
             }
         }
@@ -4538,6 +4589,7 @@ struct PlaybackBadgeRow: View {
         let url: URL
         let height: CGFloat
         let scale: Double
+        let onMissing: () -> Void
         @State private var trimmed: Trimmed?
         final class Trimmed {
             let image: CGImage, top: CGFloat, bottom: CGFloat
@@ -4565,8 +4617,16 @@ struct PlaybackBadgeRow: View {
                 }
             }
             .task(id: url) {
-                guard trimmed == nil, Self.cache.object(forKey: url as NSURL) == nil,
-                      let picture = await TMDBArtwork.load(url, maxPixels: 384) else { return }
+                guard trimmed == nil, Self.cache.object(forKey: url as NSURL) == nil else { return }
+                // The controls hide after a few seconds, long before a blocked host times out. The download goes on
+                // without this view, so a slow picture is there the next time.
+                let late = Task {
+                    try await Task.sleep(for: .seconds(2))
+                    onMissing()
+                }
+                let picture = await Task { await TMDBArtwork.load(url, maxPixels: 384) }.value
+                late.cancel()
+                guard let picture else { return onMissing() }
                 // Tips reach no further than the tile's padding.
                 let limit = Double(Metrics.tileInset * 0.6 / Metrics.height)
                 let (ink, tips) = await Task.detached(priority: .utility) { () -> (CGImage, (top: Double, bottom: Double)) in
@@ -5158,13 +5218,16 @@ struct PlayerChaptersView: View {
             // The source's own colors and range (HDR too), not a conversion to HD video's.
             AVVideoAllowWideColorKey: true,
         ])
-        item.add(output)
-        defer { item.remove(output) }
+        let place = item.currentTime().seconds
+        item.keepingPlace { item.add(output) }
+        defer { item.keepingPlace { item.remove(output) } }
         // A freshly added output has nothing buffered yet, and item.currentTime() is the playhead, not a time
         // the output can necessarily hand a frame back for — asking for it returns nil intermittently (#4195),
         // especially while playing. Map the current host time onto the item's timeline instead, the way the
         // enhancement renderer and the 27.x compatibility probe do, and only copy when a frame is ready.
         for attempt in 0..<30 {
+            // Back at the start for a moment (`keepingPlace`): not the frame asked for.
+            if place > 1, item.currentTime().seconds < 0.5 { try? await Task.sleep(for: .milliseconds(50)); continue }
             let mapped = output.itemTime(forHostTime: CACurrentMediaTime())
             if mapped.isValid, output.hasNewPixelBuffer(forItemTime: mapped),
                let buffer = output.copyPixelBuffer(forItemTime: mapped, itemTimeForDisplay: nil) { return buffer }

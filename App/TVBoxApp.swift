@@ -10,6 +10,8 @@ import TVCore
     #endif
     @State private var updates = Updates()
     @State private var announcements = Announcements()
+    /// Made with the app, so a holiday's theme is on from the first frame.
+    @State private var festivals = Festivals.shared
     /// The assistant (App/Agent), shown on Watch Now and Discover once turned on in Settings.
     @State private var assistant = AssistantController()
     #if os(iOS)
@@ -112,6 +114,7 @@ import TVCore
                     #endif
                     await announcements.check()
                 }
+                .task { await festivals.check() }
                 #if os(tvOS) || os(macOS)
                 .task { BilibiliCastController.shared.start(store) }
                 .onChange(of: store.extrasUnlocked) { _, unlocked in if unlocked { BilibiliCastController.shared.start(store) } }
@@ -208,9 +211,16 @@ import TVCore
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     if phase == .active { AccountStore.shared.resumeTelegram() }
                 }
-                // A followed series may have aired new episodes since the last look (#1186).
+                .onChange(of: Incognito.shared.sessionID) { _, _ in DiscoverSources.discardStaleSearches() }
+                // A followed series may have aired new episodes since the last look (#1186), and a subscribed
+                // podcast published some (#8219): one check after the other.
                 .onChange(of: scenePhase, initial: true) { _, phase in
-                    if phase == .active { Task { await FollowNotifications.checkNow(store: store) } }
+                    if phase == .active {
+                        Task {
+                            await FollowNotifications.checkNow(store: store)
+                            await PodcastNotifications.checkNow(store: store)
+                        }
+                    }
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .background {
@@ -244,7 +254,9 @@ import TVCore
                     #if !os(macOS)
                     if phase == .background { DownloadsLifecycle.enteredBackground() }
                     if phase == .active { DownloadsLifecycle.becameActive() }
-                    if phase == .background { BackgroundMemory.enteredBackground(playing: store.playing != nil || store.music.isPlaying) }
+                    if phase == .background {
+                        BackgroundMemory.enteredBackground(playing: store.playing != nil || store.videoFloats || store.music.isPlaying)
+                    }
                     if phase == .active { BackgroundMemory.becameActive() }
                     #endif
                     #if os(iOS)
@@ -252,7 +264,7 @@ import TVCore
                     if phase == .background { FollowNotifications.scheduleBackgroundTask() }
                     #endif
                     // Apple TV and Mac sessions run for days; look again when the app comes back.
-                    if phase == .active { Task { await updates.check(); await announcements.check() } }
+                    if phase == .active { Task { await updates.check(); await announcements.check(); await festivals.check() } }
                 }
                 #if os(tvOS)
                 .preferredColorScheme(.dark)
@@ -407,6 +419,8 @@ struct SubscriptionImportView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var adding = false
     @State private var failure: String?
+    /// The page this is to `ImportConflictDialog`: a question about a picked file's name shows here only (#1682).
+    @State private var conflictPresenter = UUID()
     /// What the import added, shown before the sheet closes: a directory's subscriptions arrive switched off.
     @State private var added: String?
 
@@ -469,6 +483,8 @@ struct SubscriptionImportView: View {
         #endif
         .onAppear { if case .file(let file) = request, let reason = file.failure { failure = reason } }
         .onDisappear { if case .file(let file) = request { file.discard() } }
+        // A file named like one already added asks Replace or Keep Both (#1682).
+        .importConflictDialog(presenter: conflictPresenter)
     }
 
     /// An opened file that couldn't be read, which there is nothing to add from.
@@ -498,10 +514,15 @@ struct SubscriptionImportView: View {
 
     private func add() {
         adding = true; failure = nil
-        Task {
+        store.importConflicts.start(conflictPresenter) {
             switch request {
             case .link(let link): await store.importSubscription(address: link.address.absoluteString, name: link.name)
-            case .file(let file): if let copy = file.copy { await store.importSubscriptionFile(copy) }
+            case .file(let file):
+                // Cancelling the question about a clashing name adds nothing: the page stays as it was, with Add (#1682).
+                if let copy = file.copy, await store.importSubscriptionFile(copy, presenter: conflictPresenter) == .cancelled {
+                    adding = false
+                    return
+                }
             }
             adding = false
             // Settings shows these too; here they say what did or did not arrive.
@@ -640,101 +661,6 @@ struct MacPlaybackMenu: View {
     }
 }
 
-/// Hold ⌘Q to Quit (#6078), off unless switched on in Settings: as in Chrome, a quick ⌘Q only says to hold it, and
-/// holding it for a moment quits. Quit chosen with the pointer, from the Dock or at log out quits at once.
-@MainActor enum MacHoldToQuit {
-    static let key = "macHoldToQuit"
-    private static let hold: TimeInterval = 1
-    private static var timer: Timer?
-    private static var monitor: Any?
-    private static var hint: NSPanel?
-    private static var hideTask: Task<Void, Never>?
-
-    static var appName: String {
-        (Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
-            ?? (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? L10n.text("Yingxia")
-    }
-
-    static func quit() {
-        guard UserDefaults.standard.bool(forKey: key), let event = NSApp.currentEvent, event.type == .keyDown else {
-            NSApp.terminate(nil)
-            return
-        }
-        // The key repeats while it is held: the first press counts.
-        guard timer == nil else { return }
-        showHint()
-        // Letting go of Q or ⌘ first takes it back.
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyUp, .flagsChanged]) { event in
-            nonisolated(unsafe) let event = event
-            MainActor.assumeIsolated {
-                // 12 is Q's key code.
-                if (event.type == .keyUp && event.keyCode == 12) || (event.type == .flagsChanged && !event.modifierFlags.contains(.command)) {
-                    cancel()
-                }
-            }
-            return event
-        }
-        timer = Timer.scheduledTimer(withTimeInterval: hold, repeats: false) { _ in
-            MainActor.assumeIsolated {
-                reset()
-                NSApp.terminate(nil)
-            }
-        }
-    }
-
-    private static func cancel() {
-        reset()
-        // The hint stays a moment, so a quick press can be read.
-        hideTask?.cancel()
-        hideTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(1.2))
-            guard !Task.isCancelled else { return }
-            hint?.orderOut(nil)
-        }
-    }
-
-    private static func reset() {
-        timer?.invalidate(); timer = nil
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
-    }
-
-    private static func showHint() {
-        hideTask?.cancel()
-        let panel = hint ?? makeHint()
-        hint = panel
-        if let screen = NSApp.keyWindow?.screen ?? NSScreen.main {
-            let frame = screen.visibleFrame
-            panel.setFrameOrigin(NSPoint(x: frame.midX - panel.frame.width / 2, y: frame.midY - panel.frame.height / 2))
-        }
-        panel.orderFrontRegardless()
-    }
-
-    private static func makeHint() -> NSPanel {
-        let label = NSTextField(labelWithString: L10n.text("Hold ⌘Q to Quit"))
-        label.font = .systemFont(ofSize: 22, weight: .semibold)
-        label.alignment = .center
-        let size = NSSize(width: max(300, label.intrinsicContentSize.width + 64), height: 72)
-        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
-                            backing: .buffered, defer: true)
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.level = .floating
-        panel.hasShadow = true
-        panel.ignoresMouseEvents = true
-        let backing = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
-        backing.material = .hudWindow
-        backing.state = .active
-        backing.wantsLayer = true
-        backing.layer?.cornerRadius = 16
-        backing.layer?.masksToBounds = true
-        label.frame = NSRect(x: 0, y: (size.height - label.intrinsicContentSize.height) / 2, width: size.width,
-                             height: label.intrinsicContentSize.height)
-        backing.addSubview(label)
-        panel.contentView = backing
-        return panel
-    }
-}
 #endif
 
 #if !os(macOS)

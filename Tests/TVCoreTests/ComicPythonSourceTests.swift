@@ -110,16 +110,36 @@ import Testing
     #expect(!ComicPythonSource.isPython(code: spider, origin: URL(string: "https://example.com/sm.js")))
     #expect(!ComicPythonSource.isPython(code: "class SM extends ComicSource {}", origin: nil))
 
-    // The declared name is kept; the key is a file name, so non-ASCII falls away.
+    // The declared name is kept; the key is a file name, so non-ASCII falls away, but a
+    // digest of the whole name rides along: "SM漫画" cleans to the same "SM" and used to
+    // replace this source silently when it was installed.
     let identity = ComicPythonSource.identity(code: spider, origin: URL(string: "https://example.com/SM__18.py"))
     #expect(identity.name == "SM涩漫")
-    #expect(identity.key == "SM")
+    #expect(identity.key.hasPrefix("SM_"))
+    let other = ComicPythonSource.identity(code: spider.replacingOccurrences(of: "SM涩漫", with: "SM漫画"), origin: nil)
+    #expect(other.key.hasPrefix("SM_"))
+    #expect(other.key != identity.key)
+    // The key follows the name, not the script: a new version of the same spider, from a
+    // renamed file, installs under the same key, so favorites keep pointing at it.
+    let updated = ComicPythonSource.identity(code: spider + "\n# v2", origin: URL(string: "https://example.com/SM__19.py"))
+    #expect(updated.key == identity.key)
 
     // No getName: the file it came from names it, as the sample spider is installed.
     let unnamed = ComicPythonSource.identity(code: "class Spider:\n    def homeContent(self, filter):\n        return {}",
                                              origin: URL(string: "https://example.com/SM__18.py"))
     #expect(unnamed.name == "SM__18")
     #expect(unnamed.key == "SM__18")
+
+    // A name with no ASCII at all keys on a digest of the name, not of the script, so a
+    // new version keeps the key (and its favorites) instead of installing as a new source.
+    let chinese = ComicPythonSource.identity(code: spider.replacingOccurrences(of: "SM涩漫", with: "涩漫"), origin: nil)
+    #expect(chinese.key.hasPrefix("py_"))
+    #expect(chinese.key == ComicPythonSource.identity(code: spider.replacingOccurrences(of: "SM涩漫", with: "涩漫") + "\n# v2", origin: nil).key)
+    #expect(chinese.key != ComicPythonSource.identity(code: spider.replacingOccurrences(of: "SM涩漫", with: "漫画"), origin: nil).key)
+
+    // Installed before names carried a digest: a new version goes on under the key it has.
+    #expect(ComicPythonSource.isEarlierKey("SM", of: "SM涩漫") && ComicPythonSource.isEarlierKey("py_0123456789abcdef", of: "涩漫"))
+    #expect(!ComicPythonSource.isEarlierKey("Other", of: "SM涩漫"))
 
     // Neither: a digest of the script, stable across reinstalls of the same code.
     let anonymous = ComicPythonSource.identity(code: "class Spider: pass", origin: nil)
@@ -144,4 +164,62 @@ import Testing
 @Test func comicSourceListsMayNamePythonSpiders() {
     let list = #"[{"name":"SM","key":"sm","fileName":"sm.py","version":"1"},{"name":"V","key":"v","url":"https://example.com/v.js"}]"#
     #expect(MangaSources.listedCount(Data(list.utf8)) == 2)
+}
+
+@Test func pythonSpiderEmptyHomeKeepsItsReason() {
+    // Categories beside an empty home list and the site's failure in `msg`: the explore
+    // page shows the reason instead of an unexplained empty grid.
+    let home = ComicPythonSource.home([
+        "class": [["type_id": "1", "type_name": "全部"]],
+        "list": [],
+        "msg": "Network request failed: timed out",
+    ], key: "wm", name: "WM")
+    #expect(home.comics.isEmpty)
+    #expect(home.message == "Network request failed: timed out")
+    #expect(home.info.categoryParts.first?.categories == ["全部"])
+}
+
+#if os(macOS)
+@Test func comicPythonProcessesTrimWhenOneProxyStopsWithoutAnotherRequest() async throws {
+    let pool = ComicPythonHost()
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let executable = root.appendingPathComponent("python/bin/python3")
+    try files.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+    // A local host that stays alive until the app closes its input.
+    try "#!/bin/sh\nread line\n".write(to: executable, atomically: true, encoding: .utf8)
+    try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+    var processes: [LocalJarProcess] = []
+    defer {
+        for process in processes { process.stop() }
+        try? files.removeItem(at: root)
+    }
+    for index in 0..<5 {
+        let job = root.appendingPathComponent(String(index))
+        try files.createDirectory(at: job, withIntermediateDirectories: true)
+        try Data().write(to: job.appendingPathComponent("proxy-serving"))
+        let process = try LocalJarProcess(host: root, job: job, request: job, cacheRoot: root,
+                                          profile: job, context: "pool test", runtime: .python)
+        processes.append(process)
+        await pool.track(process, for: .init(key: String(index), script: ""))
+    }
+    #expect(processes.allSatisfy { $0.isRunning })
+    try files.removeItem(at: root.appendingPathComponent("2/proxy-serving"))
+    for _ in 0..<80 where processes[2].isRunning { try await Task.sleep(for: .milliseconds(50)) }
+    #expect(processes.map(\.isRunning) == [true, true, false, true, true])
+}
+#endif
+
+@Test func comicHostFailuresAreLocalizedBesideCategories() throws {
+    for code in ["source_network", "script_error"] {
+        let failure: [String: JSONValue] = ["errorCode": .string(code), "error": .string("ValueError"), "host": .string("example.org")]
+        let value = try ComicPythonHost.result([
+            "result": .string(#"{"class":[{"type_id":"1","type_name":"All"}],"list":[]}"#),
+            "comicFailure": .object(failure)
+        ])
+        let home = ComicPythonSource.home(value, key: "s", name: "S")
+        #expect(home.info.categoryParts.first?.categories == ["All"])
+        #expect(home.message == (code == "source_network" ? PluginFailure.message(failure)
+            : L10n.text("The plugin runtime could not complete this request. Try again or use another source.")))
+    }
 }

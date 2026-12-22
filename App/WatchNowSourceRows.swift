@@ -1,25 +1,32 @@
 import SwiftUI
 import TVCore
 
-/// A row of Watch Now: one of its own sections, or a source the viewer added, showing that source's home (#3808).
+/// A row of Watch Now: one of its own sections, a source the viewer added showing that source's home (#3808), or a
+/// custom row the viewer named — one source's category, or it searched for a word (#4900).
 enum WatchNowRow: Identifiable {
     case section(HomeSection)
     case source(Site)
+    case custom(Site, WatchNowLayout.CustomRow)
     var id: String {
         switch self {
         case .section(let section): section.rawValue
         case .source(let site): "source." + site.key
+        case .custom(_, let custom): WatchNowLayout.customRow(custom)
         }
     }
 }
 
 extension Store {
-    /// Watch Now's rows in the viewer's order: the sections switched on in `shown`, and the sources added that are still in
-    /// the subscription (a source gone from it leaves no row, and comes back with it).
+    /// Watch Now's rows in the viewer's order: the sections switched on in `shown`, and the rows added whose source is
+    /// still in the subscription (a source gone from it leaves no row, and comes back with it).
     func watchNowRows(_ config: Subscription, shown: Set<HomeSection>) -> [WatchNowRow] {
-        let sites = watchNowSites(config)
-        return watchNowLayout.rows(sections: HomeSection.rowIDs).compactMap { id in
+        let rows = watchNowLayout.rows(sections: HomeSection.rowIDs)
+        let sites = WatchNowLayout.sites(for: rows, among: orderedSites(config), origin: config.origin)
+        return rows.compactMap { id in
             if let section = HomeSection(rawValue: id) { return shown.contains(section) ? .section(section) : nil }
+            if let custom = WatchNowLayout.parseCustom(id) {
+                return sites[custom.sourceRow].map { .custom($0, custom) }
+            }
             return sites[id].map { .source($0) }
         }
     }
@@ -33,7 +40,6 @@ extension Store {
 /// Each added source's home, kept for the app's life as category rows are (`WatchNowRows`): older than ten minutes, it
 /// loads again when its row comes on screen, showing the old covers until then.
 @MainActor @Observable final class WatchNowHomes {
-    static let shared = WatchNowHomes()
     struct Home { var items: [Recommendation]; var categories: [TVCore.Category]; var failed: Bool; var date: Date }
     private(set) var homes: [String: Home] = [:]
     @ObservationIgnored private var loading: Set<String> = []
@@ -84,11 +90,11 @@ struct WatchNowTVSourceRail: View {
 
     var body: some View {
         let client = CatalogClient(site: site, origin: config.origin, jarURL: config.spiderURL)
-        let home = WatchNowHomes.shared.homes[WatchNowHomes.key(client)]
+        let home = store.watchNowHomes.homes[WatchNowHomes.key(client)]
         let page = WatchNowHomes.page(site, config: config, home: home)
         Group {
             if let home, home.items.isEmpty, let first = home.categories.first {
-                WatchNowTVCategoryRail(title: site.name, category: first.id, client: client, seeAll: page)
+                WatchNowTVCategoryRail(title: site.name, category: first, client: client, seeAll: page)
             } else if let home, home.items.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     WatchNowTVHeading(title: site.name)
@@ -118,7 +124,7 @@ struct WatchNowTVSourceRail: View {
             }
         }
         .accessibilityIdentifier("home.source." + site.key)
-        .task(id: WatchNowHomes.key(client)) { WatchNowHomes.shared.load(client) }
+        .task(id: store.profile.id + WatchNowHomes.key(client)) { store.watchNowHomes.load(client) }
     }
 }
 #else
@@ -130,11 +136,11 @@ struct WatchNowPhoneSourceRail: View {
 
     var body: some View {
         let client = CatalogClient(site: site, origin: config.origin, jarURL: config.spiderURL)
-        let home = WatchNowHomes.shared.homes[WatchNowHomes.key(client)]
+        let home = store.watchNowHomes.homes[WatchNowHomes.key(client)]
         let page = WatchNowHomes.page(site, config: config, home: home)
         Group {
             if let home, home.items.isEmpty, let first = home.categories.first {
-                WatchNowPhoneCategoryRail(title: site.name, category: first.id, client: client, seeAll: page)
+                WatchNowPhoneCategoryRail(title: site.name, category: first, client: client, seeAll: page)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     WatchNowPhoneHeading(title: site.name, route: page)
@@ -158,7 +164,7 @@ struct WatchNowPhoneSourceRail: View {
             }
         }
         .accessibilityIdentifier("home.source." + site.key)
-        .task(id: WatchNowHomes.key(client)) { WatchNowHomes.shared.load(client) }
+        .task(id: store.profile.id + WatchNowHomes.key(client)) { store.watchNowHomes.load(client) }
     }
 }
 #endif
@@ -172,7 +178,7 @@ struct WatchNowClassicSourceRow: View {
 
     var body: some View {
         let client = CatalogClient(site: site, origin: config.origin, jarURL: config.spiderURL)
-        let home = WatchNowHomes.shared.homes[WatchNowHomes.key(client)]
+        let home = store.watchNowHomes.homes[WatchNowHomes.key(client)]
         VStack(alignment: .leading, spacing: Layout.headerSpacing) {
             SectionHeader(title: site.name) { openRoute?(WatchNowHomes.page(site, config: config, home: home)) }
             if let home, !home.items.isEmpty {
@@ -199,7 +205,93 @@ struct WatchNowClassicSourceRow: View {
             }
         }
         .accessibilityIdentifier("home.source." + site.key)
-        .task(id: WatchNowHomes.key(client)) { WatchNowHomes.shared.load(client) }
+        .task(id: store.profile.id + WatchNowHomes.key(client)) { store.watchNowHomes.load(client) }
+    }
+}
+
+/// Use the source's actual category for both the first page and See All. Rows from the same
+/// source share its home request, including the opening filters.
+struct WatchNowCustomRow: View {
+    @Environment(Store.self) private var store
+    let site: Site
+    let custom: WatchNowLayout.CustomRow
+    let config: Subscription
+    var classic = false
+
+    var body: some View {
+        let client = CatalogClient(site: site, origin: config.origin, jarURL: config.spiderURL)
+        let key = WatchNowHomes.key(client)
+        Group {
+            if let category = store.watchNowHomes.homes[key]?.categories.first(where: { $0.id == custom.value }) {
+                let page = Route {
+                    AnyView(SiteView(site: site, origin: config.origin, jarURL: config.spiderURL, category: category))
+                }
+                #if os(tvOS)
+                WatchNowTVCategoryRail(title: category.name, category: category, client: client, seeAll: page)
+                #else
+                if classic {
+                    WatchNowClassicCustomRow(site: site, category: category, client: client, page: page)
+                } else {
+                    WatchNowPhoneCategoryRail(title: category.name, category: category, client: client, seeAll: page)
+                }
+                #endif
+            } else {
+                Color.clear.frame(height: 0)
+            }
+        }
+        .accessibilityIdentifier("home.custom." + site.key)
+        .task(id: store.profile.id + key) { store.watchNowHomes.load(client) }
+    }
+}
+
+/// A custom row in Watch Now's grid (a full-width iPad): its title, which opens the source on it, over its covers.
+struct WatchNowClassicCustomRow: View {
+    @Environment(Store.self) private var store
+    @Environment(\.openRoute) private var openRoute
+    let site: Site
+    let category: TVCore.Category
+    let client: CatalogClient
+    let page: Route
+
+    var body: some View {
+        let key = WatchNowRows.key(category: category, client: client)
+        let row = store.watchNowLayout.categoryRows.rows[key]
+        Group {
+            if let row, row.videos.isEmpty {
+                Color.clear.frame(height: 0)
+            } else {
+                VStack(alignment: .leading, spacing: Layout.headerSpacing) {
+                    SectionHeader(title: category.name) { openRoute?(page) }
+                    if let row {
+                        ChipRow {
+                            HStack(alignment: .top, spacing: Layout.cardSpacing) {
+                                ForEach(row.videos.prefix(20)) { video in
+                                    let card = PosterCard(name: video.displayName, poster: video.poster,
+                                                          headers: video.posterHeaders, remarks: video.displayRemarks)
+                                    if (site.raw["indexs"]?.int ?? 0) == 1 && video.namesTitle {
+                                        Button { store.searchVideos(video.name) } label: { card }
+                                            .cardButton().frame(width: Layout.posterMin)
+                                    } else {
+                                        RouteLink { CatalogDestination(video: video, client: client) } label: { card }
+                                            .cardButton().frame(width: Layout.posterMin)
+                                    }
+                                }
+                            }
+                            .padding(.vertical, 6)
+                        }
+                    } else {
+                        HStack(spacing: Layout.cardSpacing) {
+                            ForEach(0..<5, id: \.self) { _ in
+                                SkeletonBlock(cornerRadius: 12).frame(width: Layout.posterMin, height: Layout.posterMin * 1.5)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading).clipped()
+                        .accessibilityHidden(true)
+                    }
+                }
+            }
+        }
+        .task(id: store.profile.id + key) { store.watchNowLayout.categoryRows.load(category: category, client: client) }
     }
 }
 

@@ -96,6 +96,7 @@
 "The test JAR could not be found." = "テスト JAR が見つかりません。";
 "Imported sources: %lld · Live playlists: %lld" = "読み込んだソース：%lld · ライブ再生リスト：%lld";
 "Import failed: %@" = "読み込み失敗：%@";
+"No file was handed over." = "ファイルが渡されませんでした。";
 "No Sources Yet" = "ソースはまだありません";
 "Add a TVBox subscription in Settings." = "設定で TVBox 配信設定を追加してください。";
 "Find a source" = "ソースを検索";
@@ -588,6 +589,8 @@
 "Play %@" = "%@ を再生";
 "Cache Episodes" = "エピソードをキャッシュ";
 "Select All" = "すべて選択";
+"Expand All" = "すべて展開";
+"Collapse All" = "すべて折りたたむ";
 "Deselect All" = "選択をすべて解除";
 "Download Chapters" = "章をダウンロード";
 "Select Chapters to Download" = "ダウンロードする章を選択";
@@ -764,6 +767,8 @@
 "This address lists %lld subscriptions. They were added switched off; turn on the ones you want." = "このアドレスには %lld 件の配信設定があります。オフの状態で追加しました。使いたいものをオンにしてください。";
 "%lld subscriptions could not be refreshed; their last copies stay in use." = "%lld 件の配信設定を更新できませんでした。前回のデータを引き続き使用します。";
 "%lld sources could not be refreshed. Their last copies stay in use." = "%lld 件のソースを更新できませんでした。前回のコピーを引き続き使用します。";
+"Couldn't Update" = "更新できなかった項目";
+"They keep their last copies until an update works." = "更新に成功するまで、前回のコピーを使い続けます。";
 "%@ could not be refreshed; its last copy stays in use." = "%@ を更新できませんでした。前回のデータを引き続き使用します。";
 "Responding normally" = "正常に応答しています";
 "Slow or unreliable lately" = "最近遅いか不安定です";
@@ -1049,7 +1054,7 @@
 "Send" = "送信";
 "Sending…" = "送信中…";
 "View on GitHub" = "GitHub で見る";
-"Thanks! Your feedback is issue #%lld." = "ご協力ありがとうございます。Issue #%lld として登録されました。";
+"Thanks! Your feedback is issue #%@." = "ご協力ありがとうございます。Issue #%@ として登録されました。";
 "You've sent a lot of feedback. Please try again later." = "フィードバックの送信が多すぎます。しばらくしてからもう一度お試しください。";
 "You're sending feedback too quickly. Wait a minute and try again." = "送信の間隔が短すぎます。1 分ほど待ってからもう一度お試しください。";
 "You can send %lld messages in 24 hours and have sent them all. You can send another after %@." = "フィードバックは 24 時間に %lld 件まで送信でき、すでに上限に達しています。%@ 以降にもう 1 件送信できます。";
@@ -1086,7 +1091,7 @@
 "Pictures can be up to %@." = "写真は %@ までです。";
 "Your subscriptions and what you played lately help find the problem. Edit or remove anything you'd rather keep private." = "購読と最近再生したものは、問題の特定に役立ちます。公開したくない部分は編集または削除してください。";
 "Thank You!" = "ありがとうございます！";
-"Your feedback is now issue #%lld on GitHub." = "フィードバックは GitHub の Issue #%lld になりました。";
+"Your feedback is now issue #%@ on GitHub." = "フィードバックは GitHub の Issue #%@ になりました。";
 "Send Another" = "もう一件送信";
 "Your Feedback" = "送信したフィードバック";
 "Feedback from Pro members is handled first." = "Pro メンバーのフィードバックは優先して対応します。";
@@ -1128,6 +1133,7 @@
 
 /* Cloud Files */
 "Cloud Files" = "クラウドファイル";
+"Folders First" = "フォルダを先頭に";
 "Cloud Drives" = "クラウドドライブ";
 "Sign in to %@ to browse its files." = "%@ にサインインするとファイルを閲覧できます。";
 "This folder is protected by a password." = "このフォルダはパスワードで保護されています。";
@@ -1360,6 +1366,7 @@
 "Some lists couldn't load. Try again." = "一部のリストを読み込めませんでした。再試行してください。";
 "No Titles Available" = "作品がありません";
 "Please try again later." = "しばらくしてから再試行してください。";
+"%@ is rate-limiting requests (HTTP 405). Wait a while and try again." = "%@ がリクエストを制限しています（HTTP 405）。しばらく待ってから再試行してください。";
 "Search Sources" = "配信元を検索";
 "View on TMDB" = "TMDB で見る";
 "Search couldn't load. Please try again." = "検索できませんでした。再試行してください。";
@@ -1703,6 +1710,7 @@
 "The source returned no details for this comic." = "ソースからこの作品の詳細が返ってきませんでした。";
 "The source sent something that is not an image." = "ソースから画像ではないデータが届きました。";
 "This address is not a Venera source list." = "このアドレスは Venera のソースリストではありません。";
+"This address is a comic source list (%lld sources), not one source. It was added under Install From — choose the sources to install there." = "このアドレスは単一のソースではなく、コミックソースリスト（%lld 件）です。「インストール元」に追加しました。そこからインストールするソースを選んでください。";
 "Not Yet Supported" = "未対応";
 "Chapter %@" = "第%@話";
 "Comic sources are Venera scripts (.js), TVBox Python spiders (.py) or Tachiyomi/Mihon extensions (.jar). Each one reads a website; the website's content is its own." = "コミックソースは Venera のスクリプト（.js）、TVBox の Python スパイダー（.py）、または Tachiyomi/Mihon 拡張機能（.jar）です。それぞれが 1 つのサイトを読み込み、内容はそのサイトのものです。";
@@ -2270,6 +2278,7 @@
 "Theme" = "テーマ";
 "Font Size" = "文字サイズ";
 "Line Spacing" = "行間";
+"Lyrics Blur" = "歌詞のぼかし";
 "Margins" = "余白";
 "Appearance" = "外観";
 "Light" = "ライト";
@@ -2633,8 +2642,6 @@
 "Save Frame" = "フレームを保存";
 "Saved to Pictures" = "「ピクチャ」に保存しました";
 "Couldn't save this frame" = "このフレームを保存できませんでした";
-"Save Page" = "このページを保存";
-"Couldn't save this page" = "このページを保存できませんでした";
 "Battery" = "バッテリー";
 "Battery, charging" = "バッテリー、充電中";
 "Intro %@" = "オープニング %@";
@@ -2994,6 +3001,7 @@
 "Change the script “%@”?" = "スクリプト「%@」を変更しますか？";
 
 "Press Again to Clear" = "もう一度押すと消去";
+"Press Again to Remove" = "もう一度押すと削除";
 "Couldn’t play “%@”." = "「%@」を再生できませんでした。";
 "Looking in Discover…" = "「見つける」を探しています…";
 "Looked in Discover" = "「見つける」を探しました";
@@ -3002,8 +3010,8 @@
 "Couldn’t open “%@”." = "「%@」を開けませんでした。";
 "All Sources Paused" = "すべてのソースが一時停止中";
 "All sources are paused after repeated failures, so nothing was searched." = "失敗が続いたため、すべてのソースが一時停止され、何も検索されませんでした。";
-"Already sent as issue #%lld." = "このフィードバックは Issue #%lld として送信済みです。";
-"Already sent as issue #%lld on GitHub." = "このフィードバックは GitHub の Issue #%lld として送信済みです。";
+"Already sent as issue #%@." = "このフィードバックは Issue #%@ として送信済みです。";
+"Already sent as issue #%@ on GitHub." = "このフィードバックは GitHub の Issue #%@ として送信済みです。";
 "Already in Up Next" = "すでに「次に再生」にあります";
 "Added 1 song to Up Next" = "1 曲を「次に再生」に追加しました";
 "Added %lld songs to Up Next" = "%lld 曲を「次に再生」に追加しました";
@@ -3533,6 +3541,10 @@
 "Rows" = "表示する列";
 "A source's row shows the picks on its home page. Its name opens the source." = "ソースの列には、そのソースのホームのおすすめが表示されます。名前を選ぶとソースが開きます。";
 "Add a Source's Row" = "ソースの列を追加";
+"Add a Category Row" = "カテゴリ行を追加";
+"Each category becomes a row of Watch Now under its own name. Rows can be reordered or removed in Edit Watch Now." = "各カテゴリがその名前で「今すぐ見る」の行になります。行は「今すぐ見るを編集」で並べ替えや削除ができます。";
+"This source has no categories to add." = "このソースには追加できるカテゴリがありません。";
+"This source's categories could not be loaded." = "このソースのカテゴリを読み込めませんでした。";
 "Picks from this source" = "このソースのおすすめ";
 "Press Left or Right to adjust. Press Select to seek." = "左右ボタンで再生位置を調整し、選択ボタンで移動します。";
 "Press and hold a row to move it or take it off. A section you switch off only leaves Watch Now." = "列を長押しすると移動したり外したりできます。オフにした項目は「今すぐ観る」に表示されなくなるだけです。";
@@ -3692,10 +3704,6 @@
 "Turn On %lld Subscriptions" = "%lld 件のサブスクリプションをオンにする";
 "Hide Signed-Out Drives" = "未ログインのクラウドドライブを非表示";
 "Keep the Source's Own Intro" = "ソース自身のあらすじを優先する";
-"Export" = "書き出す";
-"Preparing to export…" = "書き出す準備中…";
-"Exporting…" = "書き出し中…";
-"Choose a folder to export the cached items into." = "キャッシュを書き出すフォルダを選択してください。";
 "Downloading the %@ model… %@" = "%@ モデルをダウンロード中… %@";
 "Couldn't download the %@ model" = "%@ モデルをダウンロードできませんでした";
 "Upscaling pages with %@" = "%@ でページを高画質化しています";
@@ -3885,6 +3893,7 @@
 "Font, size, colors, line spacing, the next line and floating lyrics." = "フォント、サイズ、色、行間、次の行、フローティング歌詞。";
 "The preview uses the Standard player style. Colors you leave at Default keep each style's own." = "プレビューは「標準」プレーヤースタイルです。「デフォルト」のままの色は、各スタイル本来の色になります。";
 "Word Highlight colors each word as it is sung, in lyrics timed word by word. Without it, the sung line lights up in its own color." = "単語ハイライトは、単語ごとにタイミングのある歌詞で、歌われた単語をこの色にします。設定しない場合、歌唱中の行は自身の色で光ります。";
+"Softens the lines around the one being sung, in the Standard and Turntable styles. Off keeps every line sharp." = "歌唱中の行の前後をやわらかくぼかします。「標準」と「ターンテーブル」スタイルに適用されます。オフにするとすべての行がくっきり表示されます。";
 "Where lyrics show as one or two lines, the next line shows under the one being sung." = "歌詞が 1〜2 行だけ表示される場所で、歌唱中の行の下に次の行を表示します。";
 "Where lyrics show as one or two lines, such as Studio on iPhone and the player under iPad pages, the next line shows under the one being sung." = "iPhone の「スタジオ」や iPad のページ下部のプレーヤーなど、歌詞が 1〜2 行だけ表示される場所で、歌唱中の行の下に次の行を表示します。";
 "Floating Lyrics" = "フローティング歌詞";
@@ -4108,6 +4117,7 @@
 "This private script is damaged, or was changed after it was encrypted." = "この非公開スクリプトは壊れているか、暗号化された後に変更されています。";
 /* Show Who Watched (#5976) */
 "Show Who Watched" = "視聴者を表示";
+"Show Popular Songs and Albums" = "人気の曲とアルバムを表示";
 "Shows the faces of people who watched a title on Discover covers. Turn off to hide them there; a title's own page still lists who watched." = "「見つける」のカバーに、その作品を観た人のアイコンを表示します。オフにするとカバーでは非表示になりますが、作品のページでは引き続き確認できます。";
 /* What the feedback page sends (#6010) */
 "Also sent with your feedback: the diagnostic log (only the developer sees it), and the subscription list and recently played shown under Included Details (they appear in the public issue). To leave them out, turn off Included Details and Attach Diagnostic Log before you send." = "このフィードバックには次の内容も一緒に送信されます。診断ログ（開発者のみが見られます）と、「添付情報」に表示される購読リストおよび最近の再生履歴（公開される Issue に載ります）。送信したくない場合は、送信前に「添付情報」と「診断ログを添付」をオフにしてください。";
@@ -4446,7 +4456,7 @@
 "Show Original" = "原文を表示";
 "Add Details" = "詳細を追加";
 "What would you like to add?" = "追加したい内容を入力してください";
-"Added to issue #%lld." = "#%lld に追加しました。";
+"Added to issue #%@." = "#%@ に追加しました。";
 "Add Pictures" = "画像を追加";
 "Next Song" = "次の曲";
 "Previous Song" = "前の曲";
@@ -4650,3 +4660,142 @@
 "Licensed" = "ライセンス取得済み";
 "Upcoming" = "連載予定";
 "This source lists no categories." = "このソースにはカテゴリがありません。";
+
+/* Holiday themes and Watch Now's holiday row */
+"Christmas" = "クリスマス";
+"New Year" = "新年";
+"Spring Festival" = "春節";
+"Holiday Themes" = "祝日のテーマ";
+"Hide Holiday Row" = "祝日の列を隠す";
+"Holiday Subscriptions" = "祝日のサブスクリプション";
+"Holiday Picks" = "祝日のおすすめ";
+
+/* The Holidays tab and Holiday Page */
+"Holidays" = "祝日";
+"Holiday Live TV" = "祝日のライブ";
+"Holiday Music" = "祝日の音楽";
+"Holiday Page" = "祝日のページ";
+"First Tab" = "先頭のタブ";
+"Last Tab" = "最後のタブ";
+"On Watch Now" = "今すぐ観るに表示";
+"Not found in music sources" = "音楽ソースに見つかりません";
+"Play All" = "すべて再生";
+"For holidays such as Christmas, New Year and the Spring Festival, the app wears the holiday's colors and decorations while it lasts, then goes back to your theme. Picking a theme below takes the holiday's off until the next one. Holiday Page puts the holiday's live TV, films and music in a Holidays tab, or in a row on Watch Now." = "クリスマス、新年、春節などの祝日のあいだ、アプリはその祝日の色と飾りになり、終わるとあなたのテーマに戻ります。下でテーマを選ぶと、次の祝日まで祝日のテーマはオフになります。「祝日のページ」で、祝日のライブ、映画、音楽を「祝日」タブか、「今すぐ観る」の列に置けます。";
+"Check Live Sources" = "ライブソースをチェック";
+"Not checked" = "未チェック";
+"No answer in time" = "時間内に応答なし";
+"%lld channels" = "%lld チャンネル";
+"No channels were found in this playlist." = "このプレイリストにはチャンネルが見つかりませんでした。";
+"Asks each live playlist for its channels once, a few at a time, with a short deadline. Nothing is hidden automatically." = "各ライブプレイリストにチャンネルを一度だけ問い合わせます（少数ずつ、短い期限付き）。自動で隠すことはありません。";
+"Hidden playlists stay in Hide or Show Live TV, where they can be shown again." = "隠したプレイリストは「ライブを隠す/表示」に残り、そこで再表示できます。";
+"Hide %lld Playlists?" = "%lld 個のプレイリストを隠しますか？";
+"They stay in Hide or Show Live TV, where they can be shown again." = "それらは「ライブを隠す/表示」に残り、そこで再表示できます。";
+"%lld not checked" = "%lld 件未チェック";
+"Hide from Playback History" = "再生履歴から隠す";
+"Show in Playback History" = "再生履歴に表示";
+"Sources in History" = "再生履歴のソース";
+"Detail Description Follows the App's Language" = "詳細ページのあらすじをアプリの言語に合わせる";
+"A film's description on its detail page is converted between Simplified and Traditional Chinese to match the app's language." = "詳細ページの作品紹介を、アプリの言語に合わせて簡体字と繁体字の間で変換します。";
+"Subtitle Priority" = "字幕の優先順位";
+"English + Simplified Chinese" = "英語＋簡体字中国語";
+"English + Traditional Chinese" = "英語＋繁体字中国語";
+"Chinese translated from English" = "英語から翻訳された中国語";
+"Chinese (Simplified)" = "簡体字中国語";
+"Chinese (Traditional)" = "繁体字中国語";
+"Other Subtitles" = "その他の字幕";
+"Priority Order" = "優先順位";
+"Left Out" = "自動選択の対象外";
+"When a video starts and you haven't picked a subtitle for it, the first track in this order is chosen automatically. Drag a kind to move it (press and hold on Apple TV); untick one to leave it out. Reset to Standard turns automatic picking off." = "動画の再生開始時にその動画の字幕をまだ選んでいない場合、この順位で最初に合う字幕が自動的に選ばれます。ドラッグで並べ替え（Apple TV では長押し）、チェックを外すと対象外になります。「標準に戻す」を選ぶと自動選択はオフになります。";
+"Hide Fast Lines" = "高速回線を非表示";
+"Hides lines labeled as fast, such as 极速 or 流畅, when another line remains. Unrecognized labels stay visible." = "ほかの回線がある場合、「极速」や「流畅」などの高速回線を非表示にします。判別できない回線は表示されます。";
+"Wi-Fi Audio Quality" = "Wi-Fi 再生時の音質";
+"Cellular Audio Quality" = "モバイルデータ再生時の音質";
+"Download Audio Quality" = "ダウンロード音質";
+"Follow Default" = "デフォルトに従う";
+"Per Network" = "ネットワーク別";
+"Wi-Fi" = "Wi-Fi";
+"Cellular" = "モバイルデータ";
+"Other Network" = "その他のネットワーク";
+"Cloud Comic Libraries" = "クラウド漫画ライブラリ";
+"Add as Comic Library" = "漫画ライブラリにする";
+"Remove Comic Library" = "漫画ライブラリを外す";
+"No Comics in This Folder" = "このフォルダに漫画がありません";
+"Put comic archives or folders of pictures in this folder and they show here, covered by their first page." = "漫画アーカイブや画像フォルダをこのフォルダに入れると、最初のページを表紙としてここに表示されます。";
+"Smooth Mosaic Blocks" = "モザイクをなめらかに";
+"What's New in Earlier Versions" = "以前のバージョンの新機能";
+"“%@” Is Already Added" = "「%@」はすでに追加されています";
+"%lld Files Are Already Added" = "%lld 個のファイルはすでに追加されています";
+"Replace" = "置き換える";
+"Keep Both" = "両方残す";
+"“%@” is already used by the subscription “%@”. Replace it with the new file, or keep both? Keeping both adds the new file as “%@”." = "「%@」は購読「%@」で使用されています。新しいファイルで置き換えますか、それとも両方残しますか？両方残す場合は新しいファイルを「%@」として追加します。";
+"A file named “%@” is already added. Replace it with the new file, or keep both? Keeping both adds the new file as “%@”." = "「%@」という名前のファイルはすでに追加されています。新しいファイルで置き換えますか、それとも両方残しますか？両方残す場合は新しいファイルを「%@」として追加します。";
+"These files are already added: %@. Replace them with the new files, or keep both? Keeping both adds the new files as %@." = "これらのファイルはすでに追加されています：%@。新しいファイルで置き換えますか、それとも両方残しますか？両方残す場合は新しいファイルを %@ として追加します。";
+"Keep Both can't rename files that a subscription picked with them uses by name: %@." = "「両方残す」では、一緒に選んだ購読が名前で使っているファイルの名前を変えられません：%@。";
+"Replace the earlier copies with the new files? Both can't be kept: the subscription picked with them uses %@ by name, so renamed copies would leave it on the earlier files." = "以前のコピーを新しいファイルで置き換えますか？両方は残せません：一緒に選んだ購読が %@ を名前で使っているため、名前を変えたコピーでは以前のファイルが使われたままになります。";
+
+/* Checking a subscription before importing it (#3216) */
+"%lld sources not responding" = "%lld 件のソースが応答しません";
+"%lld live playlists not responding" = "%lld 件のライブ プレイリストが応答しません";
+"%lld sources and %lld live playlists not responding" = "%lld 件のソースと %lld 件のライブ プレイリストが応答しません";
+"No channels found" = "チャンネルが見つかりません";
+"Some items didn't respond" = "応答しない項目があります";
+"Sources Not Responding" = "応答しないソース";
+"Live Playlists Not Responding" = "応答しないライブ プレイリスト";
+"Import All (%lld)" = "すべてインポート（%lld）";
+"No Answer" = "応答なし";
+"Responding" = "応答あり";
+"Check Before Importing" = "インポート前にチェック";
+"%lld more to review after this one" = "このあと %lld 件の確認があります";
+"Asks each source and live playlist first; when any don't respond or can't be checked, you choose what to import. Files and links from other devices import as they are." = "先に各ソースとライブプレイリストを確認し、応答しないものや確認できなかったものがあればインポートする項目を選べます。ファイルや他のデバイスからのリンクはそのままインポートします。";
+"%lld verified" = "確認済み %lld 件";
+"Some items weren't checked" = "確認できなかった項目があります";
+"Not checked items weren't asked (the device was offline or the check stopped), so they don't count as verified. Import All brings them in; Import Verified Only leaves them out." = "未確認の項目は問い合わせていません（デバイスがオフラインか、チェックが停止しました）。確認済みには含まれません。「すべてインポート」では読み込まれ、「確認済みだけインポート」では読み込まれません。";
+"Import Verified Only (%lld)" = "確認済みだけインポート（%lld）";
+"Nothing was verified, so Import Verified Only has nothing to import." = "確認済みの項目がないため、「確認済みだけインポート」でインポートするものはありません。";
+"The profile changed before the review ended, so this subscription wasn't imported." = "確認が終わる前にプロフィールが切り替わったため、この配信設定はインポートしていません。";
+"Refreshing this subscription can bring back excluded items." = "この購読を更新すると、除外した項目が再び表示されることがあります。";
+"Lock Line" = "回線を固定";
+"Unlock Line" = "回線の固定を解除";
+"Forget Remembered Line" = "記憶した回線を消去";
+"%@ podcasts have new episodes" = "%@ 件のポッドキャストに新しいエピソードがあります";
+"Search Keyword & Source…" = "検索語とソース…";
+"Searching by “%@”" = "「%@」で検索中";
+"Asking only %@" = "%@ のみ検索";
+"The selected source is unavailable. Choose another source or reset to default to search again." = "選択したソースは利用できません。別のソースを選ぶか、初期設定に戻して再検索してください。";
+"Search This Title" = "この作品を検索";
+"Search Keyword" = "検索語";
+"Up to %lld characters, on one line." = "1 行で %lld 文字までです。";
+"Leave it blank to search by the title's name, %@." = "空欄にすると作品名「%@」で検索します。";
+"This choice lasts only until you leave Incognito." = "この設定はシークレットモードを終了するまで有効です。";
+"Filter Sources" = "ソースを絞り込む";
+"Sources to Ask" = "検索するソース";
+"A source chosen here is the only one asked for this title, even when Sources to Search leaves it out." = "ここで選んだソースだけをこの作品で検索します（検索対象に含まれていなくても検索します）。";
+"Reset to Default" = "デフォルトに戻す";
+"This source can’t be saved. Choose another source or reset to default." = "このソースは保存できません。別のソースを選ぶか、初期設定に戻してください。";
+"The plugin runtime is busy. Wait for the current source." = "プラグインの実行環境が使用中です。現在のソースの処理が終わるまでお待ちください。";
+"The source took too long to respond." = "ソースの応答がタイムアウトしました。";
+"Turn on %@?" = "%@ をオンにしますか？";
+"Turn off %@?" = "%@ をオフにしますか？";
+"Move %@ to the top?" = "%@ を先頭に移動しますか？";
+"Rename “%@” to “%@”?" = "「%@」の名前を「%@」に変更しますか？";
+"Remove %@?" = "%@ を削除しますか？";
+"Install %@?" = "%@ をインストールしますか？";
+"Write a Note" = "ひとことを書く";
+"Edit Note" = "ひとことを編集";
+"Search Podcasts" = "ポッドキャストを検索";
+"Books" = "本";
+"Audiobooks" = "オーディオブック";
+"Their chapters are recordings, which play in the music player." = "章は音声で、ミュージックプレーヤーで再生されます。";
+"Asking only the sources in %@" = "「%@」のソースだけに問い合わせ中";
+"A source or group chosen here is the only one asked for this title, even when Sources to Search leaves it out." = "ここで選んだソースまたはグループだけがこの作品の検索に使われます。「検索するソース」から外れていても使われます。";
+"Groups" = "グループ";
+"Decrease" = "小さく";
+"Increase" = "大きく";
+"Select a color to change it. Press and hold one to remove it." = "色を選ぶと変更できます。長押しで削除します。";
+"Light Theme" = "ライトテーマ";
+"Your feedback becomes a public issue on Yingxia's GitHub page, with the app and system versions, the device model and the language. Please don't include accounts or passwords." = "フィードバックは、App とシステムのバージョン、デバイスのモデル、言語とともに、映匣の GitHub ページで公開の Issue として掲載されます。アカウントやパスワードは書かないでください。";
+"Also sent with your feedback: the subscription list and recently played shown under Included Details (they appear in the public issue). To leave them out, turn off Included Details before you send." = "このフィードバックには、「添付情報」に表示される購読リストと最近の再生履歴も一緒に送信されます（公開される Issue に載ります）。送信したくない場合は、送信前に「添付情報」をオフにしてください。";
+"Also sent with your feedback: the diagnostic log, which only the developer sees. To leave it out, turn off Attach Diagnostic Log before you send." = "このフィードバックには、診断ログ（開発者のみが見られます）も一緒に送信されます。送信したくない場合は、送信前に「診断ログを添付」をオフにしてください。";
+"Recent Subscriptions" = "最近使った配信設定";
+"Too many title details were requested from your network today. They load again after %@." = "今日はこのネットワークからの作品情報の取得回数が上限に達しました。%@以降に再び読み込めます。";
+"Couldn't load this title's details." = "この作品の情報を読み込めませんでした。";

@@ -284,7 +284,22 @@ public enum TMDBMatch {
     public struct Failure: LocalizedError, Equatable {
         public let code: String
         public let message: String
+        /// Today's requests are used up (the Worker's 429 "daily-limit"): when they start over. Asking again before then
+        /// doesn't help.
+        public let resetsAt: Date?
         public var errorDescription: String? { message }
+
+        public init(code: String, message: String, resetsAt: Date? = nil) {
+            self.code = code; self.message = message; self.resetsAt = resetsAt
+        }
+
+        /// A refused request, from its status and body.
+        static func http(_ status: Int, body: Data, now: Date = Date()) -> Failure {
+            struct Limit: Decodable { let error: String; let retryAfter: Double }
+            let limit = status == 429 ? try? JSONDecoder().decode(Limit.self, from: body) : nil
+            let resetsAt = limit.flatMap { $0.error == "daily-limit" ? now.addingTimeInterval($0.retryAfter) : nil }
+            return Failure(code: "http", message: "HTTP \(status)", resetsAt: resetsAt)
+        }
         /// The status of an `http` failure ("HTTP 503"), so a busy server can be told from a missing title.
         public var status: Int? { code == "http" ? Int(message.dropFirst("HTTP ".count)) : nil }
     }
@@ -348,7 +363,7 @@ public enum TMDBMatch {
     private static func get<T: Decodable>(_ type: T.Type, _ url: URL, session: URLSession) async throws -> T {
         let (data, response) = try await session.data(for: ServerPass.signed(URLRequest(url: url)))
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else { throw Failure(code: "http", message: "HTTP \(status)") }
+        guard status == 200 else { throw Failure.http(status, body: data) }
         return try JSONDecoder().decode(T.self, from: data)
     }
 
@@ -418,8 +433,12 @@ extension TMDBMatch {
     /// The episode number in a source's episode name: after S01E, EP, E or 第, else the first number that isn't a year,
     /// a resolution (1080P, 4K), part of a word (mp4, H264, HDR10) or a frame rate (60FPS). nil when there is none.
     public static func episodeNumber(_ name: String) -> Int? {
+        // The file's own name first: the 01 and 第一季 in "04.mkv【01 第一季】" are its folder's.
+        let drive = SubtitleMatch.driveFile(name)
+        if drive.note != nil { return episodeNumber(drive.file) ?? statedEpisodeNumber(name) }
         let text = withoutSizeTag(name)
         if let stated = stated(in: text) { return stated.value }
+        if text.contains(writtenEpisode) { return nil }
         for match in text.matches(of: digitRun) {
             let digits = text[match.range]
             guard !digits.contains("."), let value = wholeNumber(digits) else { continue }
@@ -460,9 +479,12 @@ extension TMDBMatch {
 
     // Built once: a regex literal is parsed and compiled again each time it runs, and a title page numbers every one of
     // its episodes as it draws (3 s on the main thread for an iPad 6th gen on 1.7.7 (92), hang bc2947d7b767).
-    nonisolated(unsafe) private static let seasonEpisode = /[Ss]\d{1,2}\s*[Ee][Pp]?\s*(\d+)/
-    nonisolated(unsafe) private static let episodeMark = /(?:第|[Ee][Pp]?\s*)(\d+)/
-    nonisolated(unsafe) private static let digitRun = /\d+(?:\.\d+)?/
+    // [0-9], not \d: Swift's \d takes 一 and 十 too, so 第一季 read as an episode mark without a number.
+    nonisolated(unsafe) private static let seasonEpisode = /[Ss][0-9]{1,2}\s*[Ee][Pp]?\s*([0-9]+)/
+    nonisolated(unsafe) private static let episodeMark = /(?:第|[Ee][Pp]?\s*)([0-9]+)/
+    nonisolated(unsafe) private static let digitRun = /[0-9]+(?:\.[0-9]+)?/
+    /// 第三集: another number in the name isn't the episode.
+    nonisolated(unsafe) private static let writtenEpisode = /第[零〇一二两三四五六七八九十百]+[集话話回期]/
 
     /// Only whole runs of one to four digits: a date (20251220期) or a size (1.18) is not an episode.
     private static func wholeNumber(_ digits: Substring) -> Int? { digits.count <= 4 ? Int(digits) : nil }

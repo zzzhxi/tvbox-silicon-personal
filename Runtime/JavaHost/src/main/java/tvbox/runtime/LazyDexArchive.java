@@ -34,7 +34,8 @@ public final class LazyDexArchive {
 
     /** An archive whose converted classes live in `converted` (the folder a runtime's loader would use). */
     public LazyDexArchive(String path, Path converted) throws Exception {
-        String hash = sha256(Path.of(path));
+        archive = Path.of(path);
+        String hash = sha256(archive);
         folder = converted.resolve(hash+"."+BytecodeCompatibility.VERSION+"-lazy1");
         checkpoints = converted.resolve(hash+"."+BytecodeCompatibility.DEX2JAR_VERSION);
         Files.createDirectories(folder);
@@ -147,6 +148,16 @@ public final class LazyDexArchive {
         }
     }
     private final Map<String, ConstructorRepair.Declared> declared = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Path archive;
+    private final ConstructorRepair.Hierarchy hierarchy = new ConstructorRepair.Hierarchy() {
+        private DanglingTypes dangling; // scans the whole DEX, so only once a class names a missing type
+        @Override public ConstructorRepair.Declared find(String name) { return declared(name); }
+        @Override public synchronized ConstructorRepair.Declared missing(String name) {
+            if (dangling == null) dangling = DanglingTypes.of(archive);
+            return dangling.declared(name);
+        }
+    };
+
     /** Superclass and constructors of a plugin class, read from the DEX without converting it. */
     private ConstructorRepair.Declared declared(String name) {
         String descriptor = descriptor(name);
@@ -154,11 +165,13 @@ public final class LazyDexArchive {
         Integer index = indexes.get(descriptor);
         return declared.computeIfAbsent(name, key -> {
             String[] parent = { null };
+            boolean[] isInterface = { false };
             Set<String> constructors = new LinkedHashSet<>();
             reader.accept(new DexFileVisitor() {
                 @Override public DexClassVisitor visit(int access, String className, String superName, String[] interfaces) {
                     if (!className.equals(descriptor)) return null;
                     if (superName != null) parent[0] = superName.substring(1, superName.length() - 1).replace('-', '_');
+                    isInterface[0] = (access & org.objectweb.asm.Opcodes.ACC_INTERFACE) != 0;
                     return new DexClassVisitor() {
                         @Override public DexMethodVisitor visitMethod(int accessFlags, com.googlecode.d2j.Method method) {
                             if (method.getName().equals("<init>") && (accessFlags & 0x2) == 0) constructors.add(method.getDesc());
@@ -167,7 +180,7 @@ public final class LazyDexArchive {
                     };
                 }
             }, index, DexFileReader.SKIP_CODE | DexFileReader.SKIP_DEBUG | DexFileReader.SKIP_ANNOTATION);
-            return new ConstructorRepair.Declared(parent[0], constructors);
+            return new ConstructorRepair.Declared(parent[0], constructors, isInterface[0]);
         });
     }
     public boolean contains(String name) { return descriptor(name.replace('.','/')) != null; }
@@ -302,7 +315,7 @@ public final class LazyDexArchive {
                     public void accept(DexFileVisitor visitor,int classIndex,int config) { accept(visitor,config); }
                 };
                 try {
-                    if (!valid(raw,name)) {
+                    if (!valid(raw,name) || tooLong(raw,name)) {
                         Files.deleteIfExists(raw);
                         Dex2jar.from(selected).onlyClass(internal).skipDebug(true).computeFrames(true).to(pending);
                         if(!valid(pending,name))throw new java.io.IOException("Conversion produced no class: "+name);
@@ -312,7 +325,7 @@ public final class LazyDexArchive {
                         System.err.println("DEX_CLASS_RESUME "+name);
                     }
                     long rewriteStart=System.nanoTime();
-                    ConstructorRepair.with(this::declared, () -> { BytecodeCompatibility.rewrite(raw,rewritten,"tvbox/runtime/generated/InterfaceCalls_"+key); return null; });
+                    ConstructorRepair.with(hierarchy, () -> { BytecodeCompatibility.rewrite(raw,rewritten,"tvbox/runtime/generated/InterfaceCalls_"+key); return null; });
                     if(!valid(rewritten,name))throw new java.io.IOException("Conversion produced no class: "+name);
                     commit(rewritten,result);
                     markVerified(result);
@@ -348,6 +361,28 @@ public final class LazyDexArchive {
     }
     private static String stamp(Path path) throws java.io.IOException {
         return Files.size(path)+":"+Files.getLastModifiedTime(path).toMillis();
+    }
+    /** Whether a method in an earlier host's dex2jar output has more code than the JVM takes. Its jumps and exception
+     *  ranges wrapped around when it was written, so only converting it again, to shorter code, can help. */
+    private static boolean tooLong(Path raw,String name) throws java.io.IOException {
+        org.objectweb.asm.ClassReader reader;
+        try(var jar=new JarFile(raw.toFile());var input=jar.getInputStream(jar.getJarEntry(name.replace('.','/')+".class"))) {
+            reader=new org.objectweb.asm.ClassReader(input.readAllBytes());
+        }
+        char[] text = new char[reader.getMaxStringLength()];
+        int at = reader.header + 6;
+        at += 2 + 2 * reader.readUnsignedShort(at);
+        for (int part = 0; part < 2; part++) { // fields, then methods
+            int members = reader.readUnsignedShort(at); at += 2;
+            while (members-- > 0) {
+                int attributes = reader.readUnsignedShort(at + 6); at += 8;
+                while (attributes-- > 0) {
+                    if (part == 1 && reader.readUTF8(at, text).equals("Code") && reader.readInt(at + 10) > 65535) return true;
+                    at += 6 + reader.readInt(at + 2);
+                }
+            }
+        }
+        return false;
     }
     private static boolean valid(Path path,String name) {
         if(!Files.isRegularFile(path))return false;

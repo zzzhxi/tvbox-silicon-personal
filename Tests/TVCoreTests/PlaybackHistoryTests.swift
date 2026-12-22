@@ -68,6 +68,10 @@ private func historyContext(video: String = "series", episode: String = "1", sou
     #expect(context.missingEpisodeReason(in: [elsewhere]) == "line-other")
     #expect(context.missingEpisodeReason(in: [next]) == "name")
     #expect(context.missingEpisodeReason(in: [next, elsewhere]) == "name-other")
+    // Two other lines carrying the name stay ambiguous, and the reason still says so.
+    let elsewhereToo = Episode(id: "4", name: "Episode 1", address: "g", flag: "third")
+    #expect(context.missingEpisodeReason(in: [elsewhere, elsewhereToo]) == "line-other")
+    #expect(context.missingEpisodeReason(in: [next, elsewhere, elsewhereToo]) == "name-other")
     #expect(context.missingEpisodeReason(in: [Episode(id: "8", name: "Episode 1", address: "e", flag: "line"), Episode(id: "10", name: "Episode 1", address: "f", flag: "line")]) == "ambiguous")
 }
 
@@ -103,6 +107,64 @@ private func historyContext(video: String = "series", episode: String = "1", sou
     #expect(PlaybackHistoryContext.lineFamily("百度原画#02") == "百度原画")
     #expect(PlaybackHistoryContext.lineFamily("线路#A") == "线路#A")
     #expect(PlaybackHistoryContext.lineFamily("#1") == "#1")
+}
+
+/// A source renames its lines outright: the saved line is gone, but the episode is still listed under the new
+/// line name. A name unique in the whole list identifies it; a name several lines share does not (#8489).
+@Test func historyFindsItsEpisodeOnARenamedLine() {
+    let context = historyContext()
+    let renamed = Episode(id: "7", name: "Episode 1", address: "renamed-line", flag: "高清线路")
+    let others = [Episode(id: "8", name: "Episode 2", address: "b", flag: "高清线路"),
+                  Episode(id: "9", name: "Episode 2", address: "c", flag: "备用线路")]
+    #expect(context.episode(in: [renamed]) == nil)
+    #expect(context.resumeEpisode(inFreshDetail: others + [renamed]) == renamed)
+    // The same name on two lines is ambiguous: never guess which one was watched.
+    let twin = Episode(id: "10", name: "Episode 1", address: "twin", flag: "备用线路")
+    #expect(context.resumeEpisode(inFreshDetail: [renamed, twin]) == nil)
+    let next = Episode(id: "12", name: "Episode 2", address: "next", flag: "line")
+    #expect(context.resumeEpisode(inFreshDetail: [renamed, next]) == nil)
+    let blank = PlaybackHistoryContext(origin: context.origin, sourceKey: "a", sourceName: "A", videoID: "1",
+                                       videoName: "Series", episodeID: "1", episodeName: "  ", episodeFlag: "line")
+    #expect(blank.resumeEpisode(inFreshDetail: [Episode(id: "1", name: "  ", address: "b", flag: "other")]) == nil)
+    // The saved line, when it is there, still wins over the renamed one.
+    let saved = Episode(id: "11", name: "Episode 1", address: "saved-line", flag: "line")
+    #expect(context.resumeEpisode(inFreshDetail: [renamed, saved]) == saved)
+}
+
+/// A source renames its episode files ("[1.5GB]1-4K.mp4" becomes "E01.mp3"): the saved name is gone from its
+/// own line, and the episode number, once on that line, is what identifies it (#8588).
+@Test func historyResumesARenamedEpisodeFileByItsNumber() {
+    let context = PlaybackHistoryContext(origin: URL(string: "https://example.com/sub.json")!, sourceKey: "a",
+        sourceName: "A", videoID: "1", videoName: "Series", episodeID: "0",
+        episodeName: "[1.5GB]1-4K.mp4", episodeFlag: "百度原画#01")
+    let first = Episode(id: "a", name: "E01.mp3", address: "a", flag: "百度原画#01")
+    let second = Episode(id: "b", name: "E02.mp3", address: "b", flag: "百度原画#01")
+    #expect(context.resumeEpisode(inFreshDetail: [second, first]) == first)
+    // The line renumbered among the drive's shares at the same time: still its number, once in the family.
+    let renumbered = Episode(id: "c", name: "E01.mp3", address: "c", flag: "百度原画#02")
+    #expect(context.resumeEpisode(inFreshDetail: [renumbered]) == renumbered)
+    // Two shares with that number, or the saved line still there without it: never guess.
+    let third = Episode(id: "f", name: "E01.mp4", address: "f", flag: "百度原画#03")
+    #expect(context.resumeEpisode(inFreshDetail: [renumbered, third]) == nil)
+    #expect(context.resumeEpisode(inFreshDetail: [renumbered, second]) == nil)
+    // Two episodes of the line with that number, or the number only on another line: never guess.
+    let twin = Episode(id: "d", name: "第1集", address: "d", flag: "百度原画#01")
+    #expect(context.resumeEpisode(inFreshDetail: [first, twin]) == nil)
+    let elsewhere = Episode(id: "e", name: "E01.mp3", address: "e", flag: "夸克原画")
+    #expect(context.resumeEpisode(inFreshDetail: [second, elsewhere]) == nil)
+    #expect(context.resumeEpisode(inFreshDetail: [elsewhere]) == nil)
+}
+
+/// #8588 as reported: saved on the drive's second share, which is gone; its one line left has other files, beside
+/// another drive's lines with the same episodes.
+@Test func historyResumesTheReportedRenamedEpisode() {
+    let context = PlaybackHistoryContext(origin: URL(string: "https://example.com/sub.json")!, sourceKey: "a",
+        sourceName: "A", videoID: "1", videoName: "Series", episodeID: "0",
+        episodeName: "[1.5GB]1-4K.mp4【新LZ】", episodeFlag: "夸克原画#02")
+    let listed = ["夸克原画", "百度原画", "百度原画(无限)"].flatMap { flag in
+        (1...14).map { Episode(id: "\(flag)\($0)", name: String(format: "[3.8GB]E%02d.mp3【XINLZ-2】", $0), address: "\($0)", flag: flag) }
+    }
+    #expect(context.resumeEpisode(inFreshDetail: listed) == listed.first)
 }
 
 @Test func playerTitleShowsADuplicatedNameOnlyOnce() {
@@ -235,6 +297,25 @@ private func historyContext(video: String = "series", episode: String = "1", sou
     // Two videos called the same on the other line: which one is unknown, so it starts at 0.
     let twice = [Episode(id: "2-1", name: "Episode 2", address: "d1", flag: "third"), Episode(id: "2-2", name: "Episode 2", address: "d2", flag: "third")]
     #expect(entry.resumePosition(for: twice[0], among: line + twice) == nil)
+}
+
+/// A drive line stopped at 761 s, the next line failed before it showed anything, and the third started at 0 (#8691).
+@Test func aLineThatNeverPlayedPassesItsStartOnToTheNextLine() {
+    let episodes = ["line", "other", "third"].flatMap { flag in
+        (1...2).map { Episode(id: "\(flag)-\($0)", name: "Episode \($0)", address: "\(flag)\($0)", flag: flag) }
+    }
+    func context(_ episode: Episode) -> PlaybackHistoryContext {
+        PlaybackHistoryContext(origin: URL(string: "https://example.com/sub.json")!, sourceKey: "source", sourceName: "Movies",
+                               videoID: "series", videoName: "Series", episodeID: episode.id, episodeName: episode.name, episodeFlag: episode.flag)
+    }
+    let saved = PlaybackHistoryEntry(context: context(episodes[1]), position: 761, duration: 2742, updatedAt: .now)
+    func start(_ episode: Episode, after playing: Episode, startedAt: Double?) -> Double? {
+        PlaybackHistoryEntry.resumePosition(for: episode, among: episodes, after: context(playing), startedAt: startedAt, saved: saved)
+    }
+    #expect(start(episodes[3], after: episodes[1], startedAt: 620) == 761, "the position saved while it played counts")
+    #expect(start(episodes[5], after: episodes[3], startedAt: 761) == 761)
+    #expect(start(episodes[4], after: episodes[3], startedAt: 761) == nil, "another episode starts at 0")
+    #expect(start(episodes[5], after: episodes[3], startedAt: nil) == nil)
 }
 
 @Test func aMissingEpisodeIsNamedWithWhereItStopped() {
@@ -555,4 +636,46 @@ private func historyContext(video: String = "series", episode: String = "1", sou
     let context = PlaybackHistoryContext(origin: URL(string: "https://example.com/sub.json")!, site: site, video: opened, episode: episodes[0])
     #expect(context.videoID == "share-id")
     #expect(context.episode(in: opened.episodes)?.id == "share/1")
+}
+
+/// #7932: Watch Now's Up Next hero and the Continue Watching shelf list the same titles. An episode played to its
+/// end is finished (`completed`) but not marked watched as a whole (`isWatched`), so it stays in Continue Watching
+/// and now leads Up Next too, instead of being dropped for an earlier, unfinished episode.
+@Test func watchNowUpNextMatchesContinueWatching() {
+    func entry(_ episode: String, position: Double, duration: Double, updatedAt: TimeInterval, watched: Bool? = nil) -> PlaybackHistoryEntry {
+        var entry = PlaybackHistoryEntry(context: historyContext(episode: episode), position: position, duration: duration,
+                                         updatedAt: Date(timeIntervalSince1970: updatedAt))
+        entry.watched = watched
+        return entry
+    }
+    // Episode 3 played to its end, newer than episode 1, which was left partway.
+    let e1 = entry("3", position: 1800, duration: 1800, updatedAt: 20)
+    let e0 = entry("1", position: 500, duration: 1800, updatedAt: 10)
+    #expect(e1.completed && !e1.isWatched)
+    #expect(!e0.completed && !e0.isWatched)
+    // The old hero filter left e1 out because it is completed, and showed e0 first.
+    #expect([e1, e0].filter { !$0.completed }.map(\.id) == [e0.id])
+    // Up Next and Continue Watching now start with the same entry.
+    #expect(WatchNowQueue.continueWatching([e1, e0]).map(\.id) == [e1.id, e0.id])
+    #expect(WatchNowQueue.upNext([e1, e0]).map(\.id) == WatchNowQueue.continueWatching([e1, e0]).map(\.id))
+    #expect(WatchNowQueue.upNext([e1, e0]).first?.id == e1.id)
+    // A title marked watched as a whole is in neither list.
+    let e2 = entry("2", position: 1800, duration: 1800, updatedAt: 30, watched: true)
+    #expect(e2.completed && e2.isWatched)
+    #expect(WatchNowQueue.upNext([e2, e1, e0]).map(\.id) == [e1.id, e0.id])
+    #expect(WatchNowQueue.continueWatching([e2, e1, e0]).map(\.id) == [e1.id, e0.id])
+}
+
+@Test func watchNowUpNextKeepsTheNewestFiveEntries() {
+    var marked = PlaybackHistoryEntry(context: historyContext(episode: "0"), position: 1800, duration: 1800,
+                                      updatedAt: Date(timeIntervalSince1970: 100))
+    marked.watched = true
+    let entries = (1...7).map { index in
+        PlaybackHistoryEntry(context: historyContext(episode: "\(index)"), position: 500, duration: 1800,
+                             updatedAt: Date(timeIntervalSince1970: Double(100 - index)))
+    }
+    let all = [marked] + entries
+    #expect(WatchNowQueue.continueWatching(all).count == 7)
+    #expect(WatchNowQueue.upNext(all).map(\.context.episodeID) == ["1", "2", "3", "4", "5"])
+    #expect(WatchNowQueue.upNext(all, limit: 2).map(\.context.episodeID) == ["1", "2"])
 }

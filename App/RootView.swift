@@ -15,6 +15,9 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
     /// Incognito mode (#3021): listed with the sections, as the owner asked, but a switch rather than a page. Choosing
     /// it turns `Incognito` on or off where the viewer is.
     case incognito = "Incognito"
+    /// The holiday on now (App/Festivals.swift): a tab only while one lasts, first unless Holiday Page says otherwise,
+    /// and never in a saved order.
+    case festival = "Holidays"
     var id: String { rawValue }
     /// Pages the app can open on: places one browses from, not Search, Settings or a folded tab (#1673).
     static let launchChoices: [AppSection] = [.home, .discover, .live, .music, .manga, .novels, .sites, .files, .favorites, .downloads]
@@ -42,6 +45,7 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .more: "ellipsis"
         case .nowPlaying: "waveform"
         case .incognito: "eye.slash.fill"
+        case .festival: "gift.fill"
         }
     }
 }
@@ -56,6 +60,36 @@ enum TVBack {
     static let twiceWindow = 2.5
 }
 #endif
+
+/// The app-wide error alert.
+private struct StoreErrorAlert: ViewModifier {
+    @Environment(Store.self) private var store
+    #if os(macOS)
+    /// The main window used last. Every window shares the store, so each showed the alert, and closed ones, whose views
+    /// the Mac keeps, came back with it (#8606).
+    @MainActor @Observable final class LastActive {
+        static let shared = LastActive()
+        var window: UUID?
+    }
+    @Environment(\.appearsActive) private var active
+    @State private var id = UUID()
+    private var presents: Bool { LastActive.shared.window == id }
+    #else
+    private var presents: Bool { true }
+    #endif
+
+    func body(content: Content) -> some View {
+        content
+            .alert(L10n.text("Unable to Complete"), isPresented: Binding(get: { presents && store.error != nil }, set: { if !$0, presents { store.error = nil } })) {
+                Button(L10n.text("OK"), role: .cancel) { store.error = nil }
+            } message: { Text(store.error ?? "") }
+            #if os(macOS)
+            .onChange(of: active, initial: true) { _, active in
+                if active || LastActive.shared.window == nil { LastActive.shared.window = id }
+            }
+            #endif
+    }
+}
 
 struct RootView: View {
     @Environment(Store.self) private var store
@@ -114,7 +148,7 @@ struct RootView: View {
     #endif
     private var tabs: [AppSection] {
         #if os(iOS)
-        if phoneTabs { return PhoneTabs(stored: storedTabs).arranged(slots: barSlots, hiding: store.hiddenSections).bar + [.more] }
+        if phoneTabs { return phoneArrangement.bar + [.more] }
         #endif
         #if os(tvOS)
         if !tvMore.isEmpty { return Array(sections.prefix(Self.topBarSlots - 1)) + [.more] }
@@ -124,14 +158,14 @@ struct RootView: View {
     private var sections: [AppSection] {
         #if os(iOS)
         // The iPad's sidebar, in the order set in Settings > Edit Tab Bar (#427).
-        return PhoneTabs.sidebar(stored: storedTabs, hiding: store.hiddenSections)
+        return Festivals.shared.placing(PhoneTabs.sidebar(stored: storedTabs, hiding: store.hiddenSections))
         #else
         #if os(tvOS)
         // In the order set in Settings › Sidebar, without the sections switched off there (#5975).
-        let sections = store.sidebarLayout.shown(hiding: store.hiddenSections)
+        let sections = Festivals.shared.placing(store.sidebarLayout.shown(hiding: store.hiddenSections))
         #else
-        let sections = [AppSection.home, .discover, .live, .music, .manga, .novels, .search, .sites, .files, .history, .favorites, .downloads, .incognito, .settings]
-            .filter { !store.hiddenSections.contains($0) }
+        let sections = Festivals.shared.placing([AppSection.home, .discover, .live, .music, .manga, .novels, .search, .sites, .files, .history, .favorites, .downloads, .incognito, .settings]
+            .filter { !store.hiddenSections.contains($0) })
         #endif
         #if os(tvOS)
         // Where the remote already goes to change section, so the song is one move away from anywhere.
@@ -177,7 +211,9 @@ struct RootView: View {
                     .environment(\.openRoute, RouteOpener { detailPath.append($0) })
                     // A page the assistant opened, for the section on screen.
                     .agentPages(accepts: { $0 == store.section }) { detailPath.append($0) }
-                    .overlay { ThemedTitleBand() }
+                    .overlay {
+                        if store.section != .festival || !detailPath.isEmpty { ThemedTitleBand() }
+                    }
                     // A two-finger swipe right goes back a page, as in Safari (#1132): the stack has no
                     // such gesture of its own on the Mac. Not while a video or Now Playing is up, where
                     // a sideways swipe scrubs instead.
@@ -229,6 +265,10 @@ struct RootView: View {
         .onChange(of: store.section) { _, section in
             if section != .search { store.searchModel.suspend() }
         }
+        // The holiday ended, or Holiday Page moved it out of the tabs, while its tab was open.
+        .onChange(of: Festivals.shared.tab) { _, tab in
+            if tab == nil && store.section == .festival { store.section = .home }
+        }
         // A Baidu or Aliyun line waiting for its plugin's sign-in code to be scanned.
         .sheet(item: Binding(get: { PluginSignIn.shared.prompt }, set: { if $0 == nil { PluginSignIn.shared.dismiss() } })) {
             PluginSignInView(prompt: $0)
@@ -247,9 +287,7 @@ struct RootView: View {
         #endif
         .updatePresentation(updates, playing: store.playing != nil)
         .announcementPresentation(announcements, blocked: messageWaits)
-        .alert(L10n.text("Unable to Complete"), isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
-            Button(L10n.text("OK"), role: .cancel) { store.error = nil }
-        } message: { Text(store.error ?? "") }
+        .modifier(StoreErrorAlert())
         // A source's first read of a drive sign-in: may its subscription use it?
         .driveAccessDialog()
         #if os(iOS)
@@ -274,7 +312,11 @@ struct RootView: View {
     @AppStorage(PhoneTabs.collapsesKey) private var collapsesTabBar = true
     private var phoneTabs: Bool { PhoneTabs.inUse(horizontal: tabSizes.horizontal) }
     /// Sections a phone reaches through More, as arranged in the tab bar editor.
-    private var inMore: [AppSection] { PhoneTabs(stored: storedTabs).arranged(slots: barSlots, hiding: store.hiddenSections).more }
+    private var inMore: [AppSection] { phoneArrangement.more }
+    /// The bar and More as arranged in the tab bar editor, with the Holidays tab in the bar while a holiday lasts.
+    private var phoneArrangement: PhoneTabs {
+        Festivals.shared.placing(PhoneTabs(stored: storedTabs).arranged(slots: barSlots, hiding: store.hiddenSections))
+    }
     private var barSlots: Int { PhoneTabs.slots(horizontal: tabSizes.horizontal, vertical: tabSizes.vertical) }
     private var tabSizes: TabSizeClasses { tabSizeClasses ?? TabSizeClasses(horizontal: sizeClass, vertical: verticalSizeClass) }
     struct TabSizeClasses: Equatable {
@@ -429,7 +471,9 @@ struct RootView: View {
                 // reorders them too, without hiding any (`topBarCustomization` keeps that order, tg 37020). Reorderable
                 // for the sidebar alone left the top bar empty and the handles off on iPadOS 26.
                 .customizationID(item.rawValue)
-                .defaultVisibility(topBar.contains(item) ? .automatic : .hidden, for: .tabBar)
+                // The section on screen too: with it hidden there, the bar showed the sidebar's section, named after the
+                // app, in its place (#8456).
+                .defaultVisibility(topBar.contains(item) || item == store.section ? .automatic : .hidden, for: .tabBar)
                 .customizationBehavior(.reorderable, for: .sidebar, .tabBar)
         }
     }
@@ -452,6 +496,13 @@ struct RootView: View {
         }, set: { [store] in store.section = $0 })
     }
 
+    #if os(iOS)
+    /// iPadOS 18.0 stops the app when the sidebar's tabs are inside a section: "supplied item identifiers are not
+    /// unique", naming every tab (2 of the 3 iPads on 18.0.1 with build 98, the first with the section; none on 18.1 or
+    /// later). There the tabs stay at the top level, as before, without the sidebar's drags.
+    private static let sidebarTakesSection = if #available(iOS 18.1, *) { true } else { false }
+    #endif
+
     @ViewBuilder private var tabView: some View {
         if #available(iOS 18, tvOS 26, *) {
             #if os(iOS)
@@ -459,7 +510,7 @@ struct RootView: View {
             #endif
             TabView(selection: tabSelection) {
                 #if os(iOS)
-                if phoneTabs {
+                if phoneTabs || !Self.sidebarTakesSection {
                     sectionTabs(topBar: topBar)
                 } else {
                     // iPadOS reorders a sidebar's tabs only inside a section: at the top level its Edit ("Drag to customize
@@ -526,7 +577,12 @@ struct RootView: View {
                 content(.more).blendingTabBar().routeDestinations()
                     // Any section can be moved into More, so any can be pushed here.
                     .navigationDestination(for: AppSection.self) { section in
-                        content(section).tvDefaultControls().blendingTabBar().onAppear { ScreenTrail.inMore(section) }
+                        content(section).tvDefaultControls().blendingTabBar().onAppear {
+                            // Also a section tapped in More's own list, which never went through `openInMore`: with
+                            // Global Search still noted from before, the next search kept that section up (#8549).
+                            moreSection = section
+                            ScreenTrail.inMore(section)
+                        }
                     }
             }
             .environment(\.openRoute, moreStack.opener)
@@ -569,7 +625,9 @@ struct RootView: View {
         if moreShown, store.section != .more {
             store.section = .more
             Task { @MainActor in
-                guard moreSection == section, store.section == .more else { return }
+                guard store.section == .more else { return }
+                // The page being replaced may have appeared in between and noted itself.
+                moreSection = section
                 moreStack.path = NavigationPath([section])
             }
             return
@@ -689,6 +747,7 @@ struct SectionPage: View {
         case .history: PlaybackHistoryView()
         case .settings: SettingsView()
         case .messages: MessagesView()
+        case .festival: FestivalSectionPage()
         // Not pages: their tabs and rows act in place (Incognito switches, Now Playing opens the player).
         case .nowPlaying, .more, .incognito: EmptyView()
         }
@@ -842,7 +901,13 @@ private struct MacSidebar: View {
         // QA: `-qaAllSections 1` lists every section the sidebar can show (Cloud Files is never listed), for screenshots.
         if UserDefaults.standard.bool(forKey: "qaAllSections") { return groups.map { (title: $0.title, items: $0.items.filter { $0 != .files }) } }
         #endif
-        return groups.map { (title: $0.title, items: $0.items.filter { !store.hiddenSections.contains($0) }) }
+        let shown = groups.map { (title: $0.title, items: $0.items.filter { !store.hiddenSections.contains($0) }) }
+        // The Holidays tab leads Browse, or ends Library, while a holiday lasts.
+        switch Festivals.shared.tab {
+        case .first: return [(title: shown[0].title, items: [.festival] + shown[0].items), shown[1]]
+        case .last: return [shown[0], (title: shown[1].title, items: shown[1].items + [.festival])]
+        default: return shown
+        }
     }
 
     var body: some View {
@@ -955,7 +1020,7 @@ extension AppSection {
         case .history: "history"
         case .settings: "sliders"
         case .incognito: "eye-off"
-        case .messages, .more, .nowPlaying: nil
+        case .messages, .more, .nowPlaying, .festival: nil
         }
     }
 }

@@ -22,7 +22,7 @@ struct HomeView: View {
                 .historyDetailsDestination()
                 // The tab sidebar already names this page; a second heading just repeats it.
                 .toolbar(.hidden, for: .navigationBar)
-                .overlay { if shownSections.isEmpty && store.watchNowLayout.sourceRows.isEmpty { allHidden } }
+                .overlay { if shownSections.isEmpty && noAddedRows { allHidden } }
         } else {
             classic
         }
@@ -31,7 +31,7 @@ struct HomeView: View {
         if let config = store.subscription, settled, sizeClass == .compact {
             WatchNowPhonePage(config: config, sections: shownSections)
                 .historyDetailsDestination()
-                .overlay { if shownSections.isEmpty && store.watchNowLayout.sourceRows.isEmpty { allHidden } }
+                .overlay { if shownSections.isEmpty && noAddedRows { allHidden } }
                 // A liked song in Favorites plays from here (#1596): before iOS 26.1 there is no tab bar accessory, so
                 // without the strip the tap showed nothing at all, not even a song that failed. Empty from 26.1.
                 .musicPlayerInset()
@@ -42,7 +42,7 @@ struct HomeView: View {
         if let config = store.subscription, settled {
             WatchNowPhonePage(config: config, sections: shownSections)
                 .historyDetailsDestination()
-                .overlay { if shownSections.isEmpty && store.watchNowLayout.sourceRows.isEmpty { allHidden } }
+                .overlay { if shownSections.isEmpty && noAddedRows { allHidden } }
         } else {
             classic
         }
@@ -53,6 +53,10 @@ struct HomeView: View {
     private var shownSections: Set<HomeSection> {
         let layout = store.watchNowLayout
         return Set(HomeSection.allCases.filter { layout.shows($0.rawValue) })
+    }
+    private var noAddedRows: Bool {
+        guard let config = store.subscription else { return true }
+        return store.watchNowRows(config, shown: []).isEmpty
     }
     private var showsContinueWatching: Bool { store.watchNowLayout.shows(HomeSection.continueWatching.rawValue) }
     private var showsPinnedSources: Bool { store.watchNowLayout.shows(HomeSection.pinnedSources.rawValue) }
@@ -82,6 +86,7 @@ struct HomeView: View {
             }
         }
         .screenBackdrop()
+        .festivalCelebration()
         .historyDetailsDestination()
         .task {
             // Yield so this navigation paints the placeholders before the source row and posters are laid out.
@@ -127,15 +132,20 @@ struct HomeView: View {
     @ViewBuilder private var sections: some View {
         VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
             if let config = store.subscription {
+                #if !os(tvOS)
+                // A holiday's greeting and picks lead the rows while it lasts (inside this page's own margins).
+                FestivalShelf(gutter: 0)
+                #endif
                 // In the viewer's order, with the sources they added (#3808).
                 ForEach(store.watchNowRows(config, shown: shownSections)) { row in
                     switch row {
                     case .section(let section): classicSection(section, config)
                     case .source(let site): WatchNowClassicSourceRow(site: site, config: config)
+                    case .custom(let site, let custom): WatchNowCustomRow(site: site, custom: custom, config: config, classic: true)
                     }
                 }
                 if !(showsContinueWatching || showsPinnedSources || showsRecommendations || showsFavorites || showsLiveTV),
-                   store.watchNowLayout.sourceRows.isEmpty { allHidden }
+                   noAddedRows { allHidden }
                 WatchNowEditButton()
             } else {
                 if showsContinueWatching, !store.continueWatching.isEmpty { continueWatching(store.continueWatching) }
