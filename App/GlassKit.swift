@@ -296,11 +296,12 @@ extension View {
     /// A page whose artwork runs under the window toolbar: the toolbar draws no backing and, on macOS 26, the scroll
     /// edge is soft, so the art fades under the toolbar instead of stopping at a solid band. `scheme` keeps the detail
     /// toolbar's controls (back button, actions and title) legible over the artwork when the page's appearance differs
-    /// from the window's (e.g. a dark video page in Light Mode, #2292).
-    @ViewBuilder func artUnderToolbar(_ scheme: ColorScheme = .dark) -> some View {
+    /// from the window's (e.g. a dark video page in Light Mode, #2292). `titled`: the toolbar shows the page's title
+    /// now, so the edge is hard and what scrolls under it doesn't show through the title (#8738).
+    @ViewBuilder func artUnderToolbar(_ scheme: ColorScheme = .dark, titled: Bool = false) -> some View {
         let base = background { DetailToolbarAppearance(scheme: scheme) }
         if #available(macOS 26, *) {
-            base.toolbarBackgroundVisibility(.hidden, for: .windowToolbar).scrollEdgeEffectStyle(.soft, for: .top)
+            base.toolbarBackgroundVisibility(.hidden, for: .windowToolbar).scrollEdgeEffectStyle(titled ? .hard : .soft, for: .top)
         } else {
             base.toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
@@ -1753,16 +1754,22 @@ struct PosterImage: View {
     }
 
     private func cover(_ request: Request) -> some View {
-        artwork(shown(request))
+        let drawn = shown(request)
+        let blank = drawn == nil
+        return artwork(drawn)
         .contentShape(.rect)
         .task(id: request) {
             // Only real changes: each write here evaluates the cover again, and a rail's cards all appear at once.
             if bitmap != nil { bitmap = nil }
             guard let resource else { return }
-            // The loader already holds it, and `shown` drew it in the first frame: nothing to load or to set, only a
-            // reference to keep, as the loader may let it go.
+            // The loader already holds it, and `shown` usually drew it in the first frame: nothing to load or to set,
+            // only a reference to keep, as the loader may let it go.
             if let cached = PosterLoader.shared.cached(resource, pixels: pixels, shape: shape, frame: request.fill?.size) {
                 kept.keep(cached, for: request)
+                // Drawn as the placeholder, and the cover came in since: a card scrolled off while its cover loaded
+                // (this task was cancelled, the loader's wasn't) comes back without being drawn again, so without
+                // this it kept the placeholder until it was scrolled far enough away to be made anew.
+                if blank { bitmap = cached }
                 if let aspect, aspect.wrappedValue != cached.aspect { aspect.wrappedValue = cached.aspect }
                 return
             }

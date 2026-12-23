@@ -355,6 +355,11 @@ import TVCore
         list.append(flag("skip_ads", AdSkip.key, "Skip Ad Segments", page: playback, standard: true,
                          anchor: AppTools.platform == "macOS" ? "playback.skipAds" : "playback",
                          keywords: ["ads", "advert", "广告"]))
+        #if !os(tvOS) // Apple TV has no check windows (no WebKit).
+        list.append(flag("show_cloudflare_checks", CloudflareCheckWindows.key, "Show Cloudflare Checks", page: playback, standard: true,
+                         anchor: AppTools.platform == "macOS" ? "playback.cloudflareChecks" : "playback",
+                         keywords: ["cloudflare", "captcha", "human check", "popup", "验证", "弹窗"]))
+        #endif
         list.append(flag("hide_fast_lines", PlaybackLineFilter.hideFastKey, "Hide Fast Lines", page: playback, standard: false,
                          anchor: AppTools.platform == "macOS" ? "playback.hideFastLines" : "playback",
                          keywords: ["fast", "line", "lines", "hide", "original", "极速", "线路", "隐藏", "原画"]))
@@ -509,6 +514,15 @@ import TVCore
                   standard: PlaybackTagStyle.Size.standard.rawValue,
                   choices: { PlaybackTagStyle.Size.allCases.map { ($0.rawValue, $0.title) } },
                   keywords: ["tags", "size", "标签", "大小"]),
+            // The glass tile behind each badge (#6480): off draws the pack's pictures alone.
+            AgentSetting(
+                id: "tag_badge_background", key: PlaybackTagStyle.badgeBackgroundKey, title: { L10n.text("Badge Background") },
+                titleKey: "Badge Background", page: tagStyle, kind: .bool,
+                keywords: ["badges", "background", "glass", "transparent", "徽章", "背景", "气泡", "透明"],
+                read: { _ in .bool(PlaybackTagStyle.load().badgeBackground) },
+                write: { _, value in
+                    UserDefaults.standard.set(AgentArguments.flag(value) ?? true, forKey: PlaybackTagStyle.badgeBackgroundKey)
+                }),
         ]
         for kind in PlaybackTagStyle.Kind.allCases {
             tagSettings.append(AgentSetting(
