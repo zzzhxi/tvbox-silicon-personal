@@ -310,10 +310,20 @@ private final class PassthroughView: UIView {
     }
 }
 
-/// The root of the controls. Before iOS 26 SwiftUI's own host of a UIKit view keeps every touch its view doesn't want, so a
-/// tap on the picture never reached it: such a touch goes to whatever would have it if the controls weren't there.
+/// The root of the controls. A touch that isn't on a control goes through to the picture. Before iOS 26 SwiftUI's own host
+/// of a UIKit view keeps every such touch, so there the controls hold a view of their own for the picture's gestures
+/// (`picture`). It used to be handed to the view under the host instead, found with a second hit test from inside this one:
+/// on iOS 18 the app ran out of stack at the first touch (1.8.62).
 private final class ControlsRootView: UIView {
-    private var asking = false
+    var picture: UIView? {
+        didSet {
+            oldValue?.removeFromSuperview()
+            guard let picture else { return }
+            picture.frame = bounds
+            picture.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            insertSubview(picture, at: 0)
+        }
+    }
     /// Draws the glass of everything in it in one pass. Each button's glass on its own read the moving picture for itself,
     /// which took the system over three times the work.
     private var shared: UIVisualEffectView?
@@ -336,12 +346,7 @@ private final class ControlsRootView: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let hit = super.hitTest(point, with: event)
         guard hit === self || hit === shared || hit === shared?.contentView else { return hit }
-        if #available(iOS 26, *) { return nil }
-        guard !asking, let host = superview, let under = host.superview, host.isUserInteractionEnabled else { return nil }
-        asking = true
-        host.isUserInteractionEnabled = false
-        defer { host.isUserInteractionEnabled = true; asking = false }
-        return under.hitTest(convert(point, to: under), with: event)
+        return picture
     }
 }
 
@@ -409,6 +414,19 @@ final class PlayerControlsController: UIViewController {
         super.init(nibName: nil, bundle: nil)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private var pictureGestures: PictureGestures.Coordinator?
+    /// The picture's gestures, where the controls take them (`ControlsRootView`).
+    func apply(picture: PictureGestures?) {
+        guard let picture else { return }
+        if pictureGestures == nil, let root = view as? ControlsRootView {
+            let coordinator = PictureGestures.Coordinator(), touches = UIView()
+            PictureGestures.attach(coordinator, to: touches)
+            pictureGestures = coordinator
+            root.picture = touches
+        }
+        pictureGestures?.parent = picture
+    }
 
     override func loadView() {
         let root = ControlsRootView()
@@ -842,16 +860,114 @@ struct PlayerControlsView: UIViewControllerRepresentable {
     let state: PlayerControlsState
     let actions: PlayerControlsActions
     let leaves: PlayerControlsController.Leaves
+    let picture: PictureGestures?
 
     func makeUIViewController(context: Context) -> PlayerControlsController { PlayerControlsController(clock: clock) }
     func updateUIViewController(_ controller: PlayerControlsController, context: Context) {
         controller.actions = actions
         controller.apply(state, leaves: leaves)
+        controller.apply(picture: picture)
     }
     static func dismantleUIViewController(_ controller: PlayerControlsController, coordinator: ()) { controller.stop() }
 }
 
 extension PlayerControlsController {
     func stop() { seekBar.stop() }
+}
+
+/// The video's name in the full-screen top row (#4859). The row has one line for it between Back and the buttons, so a
+/// long name, often a file name with the episode at its end, was cut at the end while watching. While the controls show,
+/// a name longer than its line moves sideways through that line and back (`TitleScroll`): the start held, the move, the
+/// end held, the way back. It moves inside the line's own frame and is clipped to it, so it never runs under the
+/// buttons' capsule or the time and battery. The cut one-line name stays in the layout, hidden, so the row is measured
+/// and arranged as before, and VoiceOver reads the whole name from it.
+///
+/// The controls hide 3 s after the last touch, sooner than most rounds take, so the time a round has run is kept while
+/// they hide and goes on when they show again: each tap shows more of the name instead of its start again. A new name,
+/// or a line of another width (the phone turned, the status moving into the row), starts from the beginning. With
+/// Reduce Motion the name stays still, cut at its end as before. Core Animation moves it: nothing is drawn per frame.
+final class PlayerTitleView: UIView {
+    private let label = UILabel()
+    private var shown = false, still = false, rightToLeft = false
+    private var scroll: TitleScroll?
+    /// Seconds of rounds run while the controls showed before, and when the present showing started.
+    private var played = 0.0
+    private var since: CFTimeInterval?
+    private(set) var whole = CGSize.zero
+
+    init() {
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        clipsToBounds = true
+        label.textColor = .white
+        label.lineBreakMode = .byTruncatingTail
+        label.adjustsFontForContentSizeCategory = true
+        label.font = .preferredFont(forTextStyle: .headline)
+        addSubview(label)
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: PlayerTitleView, _) in view.measure() }
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func apply(name: String, shown: Bool, still: Bool, rightToLeft: Bool) {
+        self.shown = shown; self.still = still; self.rightToLeft = rightToLeft
+        if name != label.text {
+            label.text = name
+            restart()
+            measure()
+        }
+        update()
+    }
+
+    private func measure() {
+        let size = label.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
+        whole = CGSize(width: ceil(size.width), height: ceil(size.height))
+        invalidateIntrinsicContentSize()
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() { super.layoutSubviews(); update() }
+    override func didMoveToWindow() { super.didMoveToWindow(); update() }
+
+    private func update() {
+        let next = still ? nil : TitleScroll(titleWidth: whole.width, shownWidth: bounds.width)
+        if next != scroll { restart(); scroll = next }
+        // Its whole length while it moves through the line, else cut to the line.
+        let width = scroll == nil ? bounds.width : whole.width
+        label.bounds = CGRect(x: 0, y: 0, width: width, height: bounds.height)
+        label.center = CGPoint(x: rightToLeft ? bounds.width - width / 2 : width / 2, y: bounds.height / 2)
+        guard let scroll, shown, window != nil else { return pause() }
+        guard since == nil else { return }
+        let start = CACurrentMediaTime()
+        since = start
+        let direction: Double = rightToLeft ? 1 : -1, period = scroll.period
+        let move = CAKeyframeAnimation(keyPath: "transform.translation.x")
+        move.values = [0, 0, scroll.distance * direction, scroll.distance * direction, 0]
+        move.keyTimes = [0, TitleScroll.leadIn, TitleScroll.leadIn + scroll.duration, TitleScroll.leadIn + scroll.duration + TitleScroll.hold, period]
+            .map { NSNumber(value: $0 / period) }
+        move.timingFunctions = [.init(name: .linear), .init(name: .linear), .init(name: .linear), .init(name: .easeInEaseOut)]
+        move.duration = period
+        move.repeatCount = .infinity
+        move.beginTime = label.layer.convertTime(start, from: nil) - played
+        // Kept while the app is in the background.
+        move.isRemovedOnCompletion = false
+        label.transform = .identity
+        label.layer.add(move, forKey: "rounds")
+    }
+
+    /// Stops where it is, and goes on from there when the controls show again.
+    private func pause() {
+        if let since { played += CACurrentMediaTime() - since }
+        since = nil
+        label.layer.removeAnimation(forKey: "rounds")
+        let moved = scroll?.offset(at: played) ?? 0
+        label.transform = CGAffineTransform(translationX: rightToLeft ? moved : -moved, y: 0)
+    }
+
+    private func restart() {
+        since = nil
+        played = 0
+        label.layer.removeAnimation(forKey: "rounds")
+        label.transform = .identity
+    }
 }
 #endif
