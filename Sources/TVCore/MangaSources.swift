@@ -259,7 +259,7 @@ public final class MangaSources: @unchecked Sendable {
         if let data = try? Data(contentsOf: file(key)) { return data }
         guard let origin = installed(key)?.origin else { return try Data(contentsOf: file(key)) }
         let (data, _) = try await HTTPClient().get(origin)
-        try EmbeddedJarHost.refuseWebPage(data)
+        try EmbeddedJarHost.refuseNonArchive(data)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try data.write(to: file(key), options: .atomic)
         let packageName = Self.packageName(of: key)
@@ -397,7 +397,7 @@ public final class MangaSources: @unchecked Sendable {
         var listings: [String: [MangaRepositoryEntry]] = [:]
         var unavailable = Set<URL>()
         var failures: [SourceRefresh.Failure] = []
-        for url in repositories where SourceSync.fetchable(url) != nil && due.contains(where: { $0.repository == nil || $0.repository == url }) {
+        for url in repositories where NovelSources.refreshable(url) && due.contains(where: { $0.repository == nil || $0.repository == url }) {
             guard !Task.isCancelled, root == profile else { return [] }
             do {
                 for entry in try await entries(of: url, http: http) where entry.installable {

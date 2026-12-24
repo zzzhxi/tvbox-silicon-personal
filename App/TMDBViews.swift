@@ -213,6 +213,8 @@ struct CatalogRatings: View {
                 RatingBadgeRow(values: values, size: size, limit: compact ? 2 : .max, onPicture: onPicture)
             }
         }
+        // A card on a title's page is another title: its badges must not open the page's own links (#8751).
+        .environment(\.ratingLinkContext, nil)
         .accessibilityIdentifier("rating.\(item.key)")
     }
 }
@@ -748,6 +750,26 @@ struct TMDBRelatedRow: View {
         }
     }
 }
+
+#if os(iOS)
+/// The same titles in the column beside an iPad's player: posters across it, row after row.
+struct TMDBRelatedGrid: View {
+    let titles: [TMDBMatch.Candidate]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L10n.text("You May Like")).font(.headline)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 86), spacing: TMDBMetrics.spacing, alignment: .top)],
+                      alignment: .leading, spacing: 16) {
+                ForEach(titles, id: \.key) { title in
+                    RouteLink { DiscoverDetailView(item: title.catalogItem) } label: { DiscoverTile(item: title.catalogItem) }
+                        .tmdbCardButton()
+                        .accessibilityIdentifier("tmdb.related.\(title.key)")
+                }
+            }
+        }
+    }
+}
+#endif
 
 /// The facts that don't fit in a line: who made it, where, when, its original name.
 struct TMDBInfoGrid: View {

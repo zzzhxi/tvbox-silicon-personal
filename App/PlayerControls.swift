@@ -18,6 +18,8 @@ struct PlayerControlsState: Equatable {
     enum Bottom: Equatable { case none, live, timeline, replay(Double), connecting }
 
     var shown = false, locked = false, lockFlash = false, docked = false
+    /// Inline in an iPad's page: the first button stops the video, instead of going back.
+    var stops = false
     var inline = false, upright = false, landscapePhone = false, classic = false, lockOnRight = false
     /// The seek bar is held: what stands around the frame above it makes way.
     var scrubbing = false
@@ -30,6 +32,7 @@ struct PlayerControlsState: Equatable {
     var favorite: Favorite?
     var pip: Pip?
     var settingsFilled = false
+    var skipSettings = false, audio = false
     /// Play and skip show.
     var transport = false
     var paused = false
@@ -41,6 +44,8 @@ struct PlayerControlsState: Equatable {
     var next: Next?
     var episodes = false, channels = false, guide = false, backToLive = false, live = false
     var danmaku: Bool?, subtitles: Bool?
+    /// The video is muted (Start Muted, or the keyboard): its button stands with the choices until tapped (#8716, #7062).
+    var muted = false
     var speed: Speed?
     /// Turned sideways now; nil where the player doesn't turn.
     var rotated: Bool?
@@ -54,7 +59,8 @@ struct PlayerControlsState: Equatable {
 
 @MainActor struct PlayerControlsActions {
     var close = {}, keep = {}, settings = {}, pickFill = {}, favorite = {}, pip = {}, playPause = {}, next = {}, episodes = {}, channels = {}
-    var guide = {}, backToLive = {}, danmaku = {}, danmakuPanel = {}, subtitles = {}, rotate = {}, fullScreen = {}, lock = {}, saveFrame = {}, sought = {}
+    var guide = {}, backToLive = {}, danmaku = {}, danmakuPanel = {}, subtitles = {}, rotate = {}, fullScreen = {}, lock = {}, saveFrame = {}, sought = {}, unmute = {}
+    var skipSettings = {}, audio = {}
     var pickAspect: (PictureAspect) -> Void = { _ in }
     var skip: (Double) -> Void = { _ in }
     var hold: (Bool) -> Void = { _ in }
@@ -379,21 +385,25 @@ final class PlayerControlsController: UIViewController {
     private let topScrim = PlayerScrim(top: true), bottomScrim = PlayerScrim(top: false)
     private let back = PlayerButton(.bar(reach: 10), id: "player.close")
     private let titleView = PlayerTitleView()
-    private let toolbar = PlayerButtonGroup()
+    private let toolbar = PlayerButtonGroup(), audioOverflow = PlayerButtonGroup()
+    private var barButtons: [UIView] = []
     private let airPlay = AirPlayMarkView()
     private let fill = PlayerButton(.bar(reach: 0), grouped: true, id: "player.videoFillButton")
     private let aspect = PlayerButton(.bar(reach: 0), grouped: true, id: "player.pictureAspectButton")
     private let favorite = PlayerButton(.bar(reach: 0), grouped: true, id: "player.favorite")
     private let pip = PlayerButton(.bar(reach: 0), grouped: true, id: "player.pip")
     private let settings = PlayerButton(.bar(reach: 0), grouped: true, id: "player.options")
+    private let skipSettings = PlayerButton(.bar(reach: 0), grouped: true, id: "player.skipButton")
+    private let audio = PlayerButton(.bar(reach: 0), grouped: true, id: "player.audio")
     private var play = PlayerButton(.round(68), id: "player.playPause")
     private var backward = PlayerButton(.round(52)), forward = PlayerButton(.round(52))
     private let lists = PlayerButtonGroup(), choices = PlayerButtonGroup()
-    private let nextButton = PlayerButton(.round(36), grouped: true)
+    private let nextButton = PlayerButton(.round(36), grouped: true, id: "player.next")
     private let episodes = PlayerButton(.label(minimum: 0, inset: 12), grouped: true, id: "player.episodes")
     private let channels = PlayerButton(.label(minimum: 0, inset: 12), grouped: true, id: "player.channels")
     private let guide = PlayerButton(.label(minimum: 0, inset: 12), grouped: true, id: "player.guide")
     private let backToLive = PlayerButton(.label(minimum: 0, inset: 12), grouped: true, id: "player.backToLive")
+    private let mute = PlayerButton(.round(36), grouped: true, id: "player.unmute")
     private let danmaku = PlayerButton(.round(36), grouped: true, id: "player.danmaku")
     private let subtitles = PlayerButton(.round(36), grouped: true, id: "player.subtitlesMenu")
     private let speed = PlayerButton(.label(minimum: 36, inset: 6), grouped: true, id: "player.speed")
@@ -405,6 +415,9 @@ final class PlayerControlsController: UIViewController {
     private let saveFrame = PlayerButton(.bar(reach: 0), id: "player.saveFrameButton")
     private var hosts: [String: UIHostingController<AnyView>] = [:]
     private var reported: (CGFloat, CGFloat) = (0, 0)
+    /// The list buttons' words are dropped for want of room (`fitWords`), and the row's width with them.
+    private var wordsDropped = false
+    private var fullRowWidth: CGFloat = 0
     /// A finger is on the seek bar.
     private var dragging = false
 
@@ -446,9 +459,10 @@ final class PlayerControlsController: UIViewController {
         liveBadge.backgroundColor = .systemRed
         liveBadge.clipsToBounds = true
         liveBadge.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(for: .systemFont(ofSize: 12, weight: .bold))
-        for view in [back, titleView, toolbar, liveBadge, seekBar, lists, choices, fullScreen, backward, play, forward] as [UIView] {
+        for view in [back, titleView, toolbar, audioOverflow, liveBadge, seekBar, lists, choices, fullScreen, backward, play, forward] as [UIView] {
             chrome.addSubview(view)
         }
+        audioOverflow.isHidden = true
         root.content.addSubview(lock)
         root.content.addSubview(saveFrame)
         wire()
@@ -469,12 +483,15 @@ final class PlayerControlsController: UIViewController {
         on(fill) { $0.pickFill() }
         on(favorite) { $0.favorite() }
         on(pip) { $0.pip() }
+        on(skipSettings) { $0.skipSettings() }
+        on(audio) { $0.audio() }
         settings.tapped = { [weak self] in self?.actions.settings() }
         on(nextButton) { $0.next() }
         on(episodes) { $0.episodes() }
         on(channels) { $0.channels() }
         on(guide) { $0.guide() }
         on(backToLive) { $0.backToLive() }
+        on(mute) { $0.unmute() }
         on(danmaku) { $0.danmaku() }
         on(subtitles) { $0.subtitles() }
         on(rotate) { $0.rotate() }
@@ -500,16 +517,18 @@ final class PlayerControlsController: UIViewController {
         danmaku.accessibilityCustomActions = [UIAccessibilityCustomAction(name: L10n.text("Danmaku Settings…")) { [weak self] _ in
             self?.actions.danmakuPanel(); return true
         }]
-        back.set(symbol: "chevron.backward"); back.accessibilityLabel = L10n.text("Back")
         fill.accessibilityLabel = L10n.text("Picture Size")
         aspect.set(symbol: "aspectratio"); aspect.accessibilityLabel = L10n.text("Picture Aspect Ratio")
         pip.accessibilityLabel = L10n.text("Picture in Picture")
         settings.accessibilityLabel = L10n.text("Settings")
+        skipSettings.set(symbol: "arrow.right.to.line"); skipSettings.accessibilityLabel = L10n.text("Skip intro / outro")
+        audio.set(symbol: "speaker.wave.2"); audio.accessibilityLabel = L10n.text("Audio")
         nextButton.set(symbol: "forward.end.fill")
         episodes.accessibilityLabel = L10n.text("Episodes")
         channels.accessibilityLabel = L10n.text("Channel List")
         guide.accessibilityLabel = L10n.text("Program Guide")
         backToLive.accessibilityLabel = L10n.text("Back to Live")
+        mute.set(symbol: "speaker.slash.fill"); mute.accessibilityLabel = L10n.text("Unmute")
         danmaku.set(symbol: DanmakuPreference.symbol); danmaku.accessibilityLabel = L10n.text("Show Danmaku")
         subtitles.accessibilityLabel = L10n.text("Subtitles")
         speed.accessibilityLabel = L10n.text("Playback Speed")
@@ -588,6 +607,7 @@ final class PlayerControlsController: UIViewController {
         titleView.apply(name: s.title, shown: s.visible, still: UIAccessibility.isReduceMotionEnabled,
                         rightToLeft: view.effectiveUserInterfaceLayoutDirection == .rightToLeft)
         titleView.accessibilityLabel = s.title
+        back.set(symbol: s.stops ? "xmark" : "chevron.backward"); back.accessibilityLabel = L10n.text(s.stops ? "Stop" : "Back")
         titleView.isHidden = s.inline
 
         var bar: [UIView] = []
@@ -604,8 +624,11 @@ final class PlayerControlsController: UIViewController {
         }
         if let value = s.pip { pip.set(symbol: value.active ? "pip.exit" : "pip.enter"); pip.isEnabled = value.canStart; bar.append(pip) }
         settings.set(symbol: s.settingsFilled ? "gearshape.fill" : "gearshape")
+        if s.skipSettings { bar.append(skipSettings) }
+        if s.audio { bar.append(audio) }
         bar.append(settings)
-        toolbar.set(bar, classic: s.classic)
+        barButtons = bar
+        arrangeToolbar(overflow: needsAudioOverflow(width: view.bounds.width - (s.inline ? 16 : 32)))
 
         play.set(symbol: s.paused ? "play.fill" : "pause.fill", replacing: true)
         play.accessibilityLabel = L10n.text(s.paused ? "Play" : "Pause")
@@ -637,6 +660,7 @@ final class PlayerControlsController: UIViewController {
         if s.channels { name(channels, PlayerChannelsSheet.symbol, tight ? nil : L10n.text("Channel List")); list.append(channels) }
         if s.guide { name(guide, PlayerGuideSheet.symbol, tight ? nil : L10n.text("Program Guide")); list.append(guide) }
         if s.backToLive { name(backToLive, "dot.radiowaves.left.and.right", L10n.text("Back to Live")); list.append(backToLive) }
+        if s.muted { choice.append(mute) }
         if let on = s.danmaku { danmaku.set(crossed: !on); danmaku.accessibilityValue = L10n.text(on ? "On" : "Off"); choice.append(danmaku) }
         if let on = s.subtitles { subtitles.set(symbol: on ? "captions.bubble.fill" : "captions.bubble"); choice.append(subtitles) }
         if let value = s.speed { setSpeed(value); choice.append(speed) }
@@ -655,6 +679,9 @@ final class PlayerControlsController: UIViewController {
             fullScreen.set(symbol: full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
             fullScreen.accessibilityLabel = L10n.text(full ? "Exit Full Screen" : "Full Screen")
         }
+
+        wordsDropped = false
+        fullRowWidth = bottomRowWidth()
 
         lock.isHidden = s.inline
         lock.set(symbol: s.locked ? "lock.fill" : "lock.open.fill", replacing: true)
@@ -760,10 +787,30 @@ final class PlayerControlsController: UIViewController {
         bottomScrim.frame = CGRect(x: whole.minX, y: whole.maxY - height, width: whole.width, height: height)
     }
 
+    /// If the extra Audio button does not fit beside the existing controls, it gets a capsule just below
+    /// the top row, on the right. The actual width includes changes in Split View.
+    private func needsAudioOverflow(width: CGFloat) -> Bool {
+        state.audio && width > 0 && barButtons.map { PlayerButtonGroup.size(of: $0).width }.reduce(0, +) > width
+    }
+
+    private func arrangeToolbar(overflow: Bool) {
+        if overflow {
+            toolbar.set(barButtons.filter { $0 !== audio }, classic: state.classic)
+            audioOverflow.set([audio], classic: state.classic)
+        } else {
+            audioOverflow.set([], classic: state.classic)
+            toolbar.set(barButtons, classic: state.classic)
+        }
+        audioOverflow.isHidden = !overflow
+    }
+
     /// One row when it fits. On a phone held upright Back and the buttons share the first row and the title has the next
     /// one to itself; on a screen too narrow for that, the buttons take the first row alone and Back goes beside the title.
     private func layoutTop(_ area: CGRect) {
         let s = state, spacing: CGFloat = 12, rowSpacing: CGFloat = 10, minimum: CGFloat = 160
+        // A rotation or a window resize can change whether Audio fits. Only move it when the arrangement changes.
+        let overflow = needsAudioOverflow(width: area.width)
+        if overflow == audioOverflow.isHidden { arrangeToolbar(overflow: overflow) }
         let back = self.back.size, buttons = toolbar.size
         let right = area.maxX - buttons.width
         guard !s.inline else {
@@ -780,7 +827,7 @@ final class PlayerControlsController: UIViewController {
             put(titleView, CGSize(width: width, height: titleView.whole.height), x: x, middle: middle)
             if let status { put(status, badge, x: x + room - badge.width, middle: middle) }
         }
-        let bottom: CGFloat
+        var bottom: CGFloat
         if back.width + spacing + minimum + spacing + buttons.width <= area.width {
             let row = max(back.height, buttons.height, titleHeight), middle = area.minY + row / 2
             put(self.back, back, x: area.minX, middle: middle)
@@ -800,6 +847,11 @@ final class PlayerControlsController: UIViewController {
             title(x: area.minX + back.width + spacing, middle: middle, room: area.width - back.width - spacing)
             bottom = area.minY + buttons.height + rowSpacing + row
         }
+        if overflow {
+            let size = audioOverflow.size
+            put(audioOverflow, size, x: area.maxX - size.width, middle: bottom + rowSpacing + size.height / 2)
+            bottom += rowSpacing + size.height
+        }
         let place = (bottom - area.minY, view.convert(CGPoint(x: 0, y: bottom), to: nil).y)
         guard abs(place.0 - reported.0) > 0.5 || abs(place.1 - reported.1) > 0.5 else { return }
         reported = place
@@ -807,8 +859,44 @@ final class PlayerControlsController: UIViewController {
         DispatchQueue.main.async { [weak self] in self?.actions.topRow(place.0, place.1) }
     }
 
+    /// The bottom row's buttons at their current widths, the gaps between their groups, and a live badge beside them.
+    private func bottomRowWidth() -> CGFloat {
+        let widths = [lists, choices].filter { !$0.isHidden }.map(\.size.width)
+            + (fullScreen.isHidden ? [] : [fullScreen.size.width])
+        let badge = state.bottom == .live ? ceil(liveBadge.intrinsicContentSize.width) + 28 : 0
+        return widths.reduce(0, +) + CGFloat(max(0, widths.count - 1)) * 8 + badge
+    }
+
+    /// The lists are pinned to the row's start and the choices to its end, with nothing checking the two against each
+    /// other: a full row (next, episodes, danmaku, subtitles, speed, rotate, full screen) is wider than a phone held
+    /// upright, so the capsules overlapped and covered the episodes button, and a live row ran over the LIVE badge.
+    /// Too narrow for the words, the list buttons keep only their symbols (their labels stay for VoiceOver), as a live
+    /// channel's already did; the words come back when the row fits again.
+    private func fitWords(room: CGFloat) {
+        let s = state
+        guard s.bottom != .none, room > 0 else { return }
+        if !wordsDropped {
+            guard bottomRowWidth() > room else { return }
+            wordsDropped = true
+            if s.episodes { name(episodes, PlayerEpisodesSheet.symbol, nil) }
+            if s.channels { name(channels, PlayerChannelsSheet.symbol, nil) }
+            if s.guide { name(guide, PlayerGuideSheet.symbol, nil) }
+            if s.backToLive { name(backToLive, "dot.radiowaves.left.and.right", nil) }
+        } else {
+            guard fullRowWidth > 0, fullRowWidth <= room else { return }
+            wordsDropped = false
+            let tight = s.upright && (s.live || s.backToLive)
+            if s.episodes { name(episodes, PlayerEpisodesSheet.symbol, L10n.text("Episodes")) }
+            if s.channels { name(channels, PlayerChannelsSheet.symbol, tight ? nil : L10n.text("Channel List")) }
+            if s.guide { name(guide, PlayerGuideSheet.symbol, tight ? nil : L10n.text("Program Guide")) }
+            if s.backToLive { name(backToLive, "dot.radiowaves.left.and.right", L10n.text("Back to Live")) }
+        }
+        lists.setNeedsLayout()
+    }
+
     private func layoutBottom(_ area: CGRect) {
         let s = state, gap: CGFloat = 8, row: CGFloat = 36, bar = SeekBar<EmptyView>.height
+        fitWords(room: area.width)
         var top = area.maxY
         func buttons(middle: CGFloat, from left: CGFloat) {
             var x = area.maxX

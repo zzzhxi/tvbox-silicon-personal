@@ -129,10 +129,11 @@ private struct ChromeGroupSurface: ViewModifier {
 }
 #endif
 
-/// Settings › Playback › New Player Controls (iPhone and iPad): the controls drawn in UIKit, tried by those who turn them on
-/// while the previous ones stay the default. In 1.8.62, for everyone, they crashed on iOS 18.
+/// Settings › Playback › New Player Controls (iPhone and iPad): the controls drawn in UIKit. On unless turned off (owner,
+/// 12-23); the previous ones are kept for whoever turns them off. In 1.8.62, before the switch, they crashed on iOS 18.
 enum NewPlayerControls {
     static let key = "player.newControls"
+    static let standard = true
     /// Before iOS 26 the new controls take the picture's touches themselves (`ControlsRootView`).
     static var ownsPicture: Bool { if #available(iOS 26, *) { false } else { true } }
 }
@@ -1708,6 +1709,9 @@ struct PosterImage: View {
     /// landscape card) or much wider (a wide logo on a poster card, #4150) stands whole over a blurred, dimmed fill
     /// of itself instead of being cropped to its middle band.
     var shape: CGFloat? = nil
+    /// Called when the cover still couldn't be loaded after its retry, so the view can show another picture instead
+    /// (#5042: the History card falls back to the library's cover for the title).
+    var onFailure: (@MainActor () -> Void)? = nil
     @State private var bitmap: PosterBitmap?
     #if os(macOS)
     @Environment(\.displayScale) private var displayScale
@@ -1804,6 +1808,8 @@ struct PosterImage: View {
                 aspect?.wrappedValue = image.aspect
                 return
             }
+            // Both tries failed: let a card with a fallback picture show it (#5042).
+            if !Task.isCancelled, let onFailure { await onFailure() }
         }
     }
 
@@ -1936,9 +1942,12 @@ struct PosterCard: View {
     /// On Apple TV, a title longer than its two lines moves up through them while the card has focus, so the whole of
     /// it can be read (#6807). Only Global Search asks for it; everywhere else the card is as it was.
     var scrollsLongTitle = false
+    /// A local video frame, used only when the actual poster is absent.
+    var localThumbnail: CGImage? = nil
     init(name: String, poster: URL?, headers: [String: String] = [:], remarks: String = "", symbol: String = "film",
          badges: [MediaBadge] = [], shape: Double = CoverShape.poster, scrollsLongTitle: Bool = false,
-         measured: ((Double) -> Void)? = nil) {
+         measured: ((Double) -> Void)? = nil, localThumbnail: CGImage? = nil) {
+        self.localThumbnail = localThumbnail
         self.name = name; self.poster = poster; self.headers = headers; self.remarks = remarks; self.symbol = symbol
         self.badges = badges; self.shape = shape; self.scrollsLongTitle = scrollsLongTitle; self.measured = measured
     }
@@ -1957,7 +1966,23 @@ struct PosterCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Color.clear.aspectRatio(shape, contentMode: .fit)
-                .overlay { PosterImage(url: poster, headers: headers, symbol: symbol, aspect: measuredAspect, shape: shape) }
+                .overlay {
+                    if poster == nil, let localThumbnail {
+                        // Preserve the whole wide frame instead of cropping most of it into a portrait poster.
+                        GeometryReader { proxy in
+                            ZStack {
+                                Image(decorative: localThumbnail, scale: 1).resizable().scaledToFill()
+                                    .frame(width: proxy.size.width, height: proxy.size.height)
+                                    .blur(radius: 16).brightness(-0.25).clipped()
+                                Image(decorative: localThumbnail, scale: 1).resizable().scaledToFit()
+                                    .frame(width: proxy.size.width, height: proxy.size.height)
+                            }
+                            .clipped()
+                        }
+                    } else {
+                        PosterImage(url: poster, headers: headers, symbol: symbol, aspect: measuredAspect, shape: shape)
+                    }
+                }
                 .posterClip(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .coverOverlay(alignment: .bottomLeading) {
                     if !remarks.isEmpty {
@@ -2120,11 +2145,14 @@ struct SkeletonBlock: View {
 
 struct PosterSkeletonGrid: View {
     var count = 12
+    /// Standing in for 16:9 tiles (`BilibiliVideoTile`) rather than posters.
+    var landscape = false
     var body: some View {
-        LazyVGrid(columns: Layout.posterColumns, spacing: Layout.gridRowSpacing) {
+        LazyVGrid(columns: landscape ? BilibiliVideoTile.columns : Layout.posterColumns, spacing: Layout.gridRowSpacing) {
             ForEach(0..<count, id: \.self) { _ in
                 VStack(alignment: .leading, spacing: 10) {
-                    Color.clear.aspectRatio(2.0 / 3.0, contentMode: .fit).overlay { SkeletonBlock(cornerRadius: 20) }
+                    Color.clear.aspectRatio(landscape ? 16.0 / 9.0 : 2.0 / 3.0, contentMode: .fit)
+                        .overlay { SkeletonBlock(cornerRadius: landscape ? 12 : 20) }
                     SkeletonBlock(cornerRadius: 6).frame(height: 14)
                     SkeletonBlock(cornerRadius: 6).frame(width: 70, height: 12)
                 }
