@@ -18,11 +18,18 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
     /// The holiday on now (App/Festivals.swift): a tab only while one lasts, in More unless Holiday Page says otherwise,
     /// and never in a saved order.
     case festival = "Holidays"
+    /// Slots for the tabs the website adds (`FestivalFeed.WebTab`, App/ActivityPage.swift), named and drawn as the feed
+    /// says; never in a saved order either.
+    case activity1 = "Activity 1", activity2 = "Activity 2", activity3 = "Activity 3"
     var id: String { rawValue }
-    /// Pages the app can open on: places one browses from, not Search, Settings or a folded tab (#1673).
-    static let launchChoices: [AppSection] = [.home, .discover, .live, .music, .manga, .novels, .sites, .files, .favorites, .downloads]
+    /// Pages the app can open on: places one browses from, not Search, Settings or a folded tab (#1673). Holidays
+    /// is there too (#9639): chosen, it opens only while a holiday's page is in the tabs (`Store.openingSection`).
+    static let launchChoices: [AppSection] = [.home, .discover, .live, .music, .manga, .novels, .sites, .files, .favorites, .downloads, .festival]
     /// The raw values are also saved settings and QA arguments, so the offline cache keeps its old one.
-    var title: String { self == .downloads ? L10n.text("Offline Cache") : L10n.text(rawValue) }
+    var title: String {
+        if let activity { return activity.title.text() }
+        return self == .downloads ? L10n.text("Offline Cache") : L10n.text(rawValue)
+    }
     /// Where Software Update lives: Settings, or More when Settings is folded into it.
     var showsUpdateBadge: Bool { self == .settings || self == .more }
     var icon: String {
@@ -46,6 +53,7 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
         case .nowPlaying: "waveform"
         case .incognito: "eye.slash.fill"
         case .festival: "gift.fill"
+        case .activity1, .activity2, .activity3: activityLook.symbol
         }
     }
 }
@@ -118,6 +126,8 @@ struct RootView: View {
     @AppStorage(PhoneTabs.storageKey) private var storedTabs = ""
     /// The icon the viewer picked for each section in Edit Tab Bar › Icons (#5525); empty when none.
     @AppStorage(TabIconChoices.key) private var storedTabIcons = ""
+    /// The destination picked for a long press on each tab in Edit Tab Bar › Long Press (#9361); empty when none.
+    @AppStorage(TabLongPressActions.key) private var storedTabActions = ""
     /// iPad: the viewer last left the tabs as the top bar, not the sidebar, so launch that way (#4117).
     @AppStorage(PhoneTabs.ipadTopBarKey) private var startsInTopBar = false
     /// iPad: what the viewer changed in the top bar with iPadOS's own customization (`IPadTopBar`, #4116).
@@ -132,6 +142,9 @@ struct RootView: View {
     #endif
     /// Where covers and the pages that grow out of them find each other (`CoverZoom`).
     @Namespace private var covers
+    /// The language the pages are built in, watched so a new one builds them again (#9171). Text is read in the language
+    /// wanted when a page is built (`L10n`); this only says when the pages must be built again.
+    @State private var languageWatch = LanguageWatch.shared
     #if os(macOS)
     /// The detail column's stack is State SwiftUI owns: a Binding over a plain class doesn't invalidate
     /// the view when the path changes from outside, which left the old page on screen after a swipe
@@ -146,6 +159,9 @@ struct RootView: View {
     @State private var hidesToolbar = false
     #if os(macOS)
     @State private var columns: NavigationSplitViewVisibility = .all
+    // Read once for this window. Writing the preference during a drag must not change the split view's ideal width
+    // and fight its own layout; AppKit keeps the live width for this window.
+    @State private var sidebarIdealWidth = MacSidebarWidthPreference.savedWidth()
     /// What the viewer had before the reader folded the sidebar away.
     @State private var columnsBefore: NavigationSplitViewVisibility = .all
     #endif
@@ -205,8 +221,14 @@ struct RootView: View {
             #if os(macOS)
             NavigationSplitView(columnVisibility: $columns) {
                 // Choosing the section already shown goes back to its first page, as the iPad's tab bar and sidebar do (#3694).
-                MacSidebar(reselect: { detailPath = NavigationPath() })
-                    .navigationSplitViewColumnWidth(min: 190, ideal: 216, max: 260)
+                MacSidebar(reselect: { detailPath = NavigationPath() },
+                           openSettingsCategory: { category in
+                               detailPath = NavigationPath()
+                               store.macSettingsCategory = category
+                           })
+                    .background { MacSidebarWidthObserver() }
+                    .navigationSplitViewColumnWidth(min: MacSidebarWidthPreference.minimum, ideal: sidebarIdealWidth,
+                                                    max: MacSidebarWidthPreference.maximum)
             } detail: {
                 // The music bar floats over every page while a song is loaded, as in Music.
                 // The stack stays put across sections. Rebuilding it resets the sidebar column, so a
@@ -266,12 +288,24 @@ struct RootView: View {
             platformTabs.assistantHost()
             #endif
         }
+        // A new language builds every page again, so each says its words in it (#9171): text is read when a page is
+        // built (`L10n` reads the language wanted then), and a page already drawn has no reason to draw itself again.
+        //
+        // Here, and not on `TVBoxApp` around `RootView`: that would start the tasks the app runs once all over again
+        // (the subscriptions restored, the update check, Watch Now's preload). Rebuilt inside `RootView`, those keep
+        // running, and so does this view's own state — the sections' stacks above all, which put the viewer back on the
+        // page they were on, the settings page they chose the language on included, drawn again in the new language.
+        .id(languageWatch.language)
         .onChange(of: store.section) { _, section in
             if section != .search { store.searchModel.suspend() }
         }
         // The holiday ended, or Holiday Page moved it out of the tabs, while its tab was open.
         .onChange(of: Festivals.shared.tab) { _, tab in
             if tab == nil && store.section == .festival { store.section = .home }
+        }
+        // The same for a tab the website added.
+        .onChange(of: Festivals.shared.activities) {
+            if AppSection.activities.contains(store.section), Festivals.shared.activity(in: store.section) == nil { store.section = .home }
         }
         // A Baidu or Aliyun line waiting for its plugin's sign-in code to be scanned.
         .sheet(item: Binding(get: { PluginSignIn.shared.prompt }, set: { if $0 == nil { PluginSignIn.shared.dismiss() } })) {
@@ -353,6 +387,14 @@ struct RootView: View {
                 store.section = previous == .incognito ? .home : previous
                 Incognito.shared.toggle()
             }
+            // A section with no tab and no place in More, switched off in Hide or Show Sections or Apple TV's Sidebar: a
+            // button to it (Watch Now's Continue Watching, a search for a title) opened More's list instead (#9493). Its
+            // page opens over the one the viewer is on, so Back returns there.
+            .onChange(of: store.section) { previous, section in
+                guard previous != section, opensOverPage(section), let under = tabs.contains(previous) ? previous : tabs.first else { return }
+                store.section = under
+                sectionPaths.path(for: under).opener(Route { AnyView(SectionPage(section: section).tvDefaultControls()) })
+            }
             #if os(tvOS)
             .musicSidebarHeader()
             // Now Playing is not a page: choosing it opens the full-screen player over the section
@@ -380,10 +422,9 @@ struct RootView: View {
             }
             .background {
                 if UIDevice.current.userInterfaceIdiom == .phone, phoneTabs {
-                    MoreTabShortcuts(sections: inMore.filter { $0 != .incognito && $0 != .nowPlaying }) { section in
-                        guard phoneTabs, inMore.contains(section) else { return }
-                        moreReturnsTo = nil
-                        openInMore(section)
+                    TabShortcuts(actions: shownTabActions,
+                                 sections: inMore.filter { $0 != .incognito && $0 != .nowPlaying }) { section in
+                        openShortcut(section)
                     }
                 }
             }
@@ -511,9 +552,13 @@ struct RootView: View {
     /// `store.section` to Global Search for one update before it was moved into More's stack; a selection with no tab
     /// detached the More tab's pages from the app's environment, and the next page pushed there stopped the app
     /// ("No Observable object of type Store found", #2793, #3845).
+    /// One switched off everywhere keeps the tab it opens over (`opensOverPage`).
     private var tabSelection: Binding<AppSection> {
-        Binding(get: { [tabs, store] in
-            tabs.contains(store.section) || !tabs.contains(.more) ? store.section : .more
+        Binding(get: { [tabs, store, inMoreTab] in
+            let section = store.section
+            if tabs.contains(section) { return section }
+            if !inMoreTab.contains(section), tabs.contains(store.previousSection) { return store.previousSection }
+            return tabs.contains(.more) ? .more : section
         }, set: { [store] in store.section = $0 })
     }
 
@@ -618,6 +663,14 @@ struct RootView: View {
         #endif
     }
 
+    /// Whether `section` is a page with neither a tab nor a place in More.
+    private func opensOverPage(_ section: AppSection) -> Bool {
+        switch section {
+        case .more, .messages, .nowPlaying, .incognito, .festival, .activity1, .activity2, .activity3: false
+        default: !tabs.contains(section) && !inMoreTab.contains(section)
+        }
+    }
+
     /// Opens `section` in More. Pages already on More's stack are kept when the viewer returns from another tab,
     /// so a video's detail page is still there after playback; only a first visit starts from the section root.
     private func openInMore(_ section: AppSection) {
@@ -650,6 +703,30 @@ struct RootView: View {
         moreStack.path = NavigationPath([section])
         store.section = .more
     }
+
+    #if os(iOS)
+    /// The shortcuts whose destination shows: one hidden since it was picked offers nothing.
+    private var shownTabActions: TabLongPressActions {
+        let hidden = Set(store.hiddenSections.map(\.rawValue))
+        return TabLongPressActions(TabLongPressActions(stored: storedTabActions).targets.filter { !hidden.contains($0.value) })
+    }
+
+    /// Opens the destination of a long-press tab shortcut (#9361), from More's menu or a tab's own action.
+    private func openShortcut(_ section: AppSection) {
+        guard phoneTabs, !store.hiddenSections.contains(section) else { return }
+        switch section {
+        case .incognito: Incognito.shared.toggle()
+        case .nowPlaying: store.music.presentsPlayer = true
+        default:
+            if inMore.contains(section) {
+                moreReturnsTo = nil
+                openInMore(section)
+            } else {
+                store.section = section
+            }
+        }
+    }
+    #endif
 
     @ViewBuilder private func tabLabel(_ item: AppSection) -> some View {
         #if os(tvOS)
@@ -759,6 +836,7 @@ struct SectionPage: View {
         case .settings: SettingsView()
         case .messages: MessagesView()
         case .festival: FestivalSectionPage()
+        case .activity1, .activity2, .activity3: ActivitySectionPage(section: section)
         // Not pages: their tabs and rows act in place (Incognito switches, Now Playing opens the player).
         case .nowPlaying, .more, .incognito: EmptyView()
         }
@@ -899,12 +977,140 @@ private struct PlayerPresentation: ViewModifier {
 }
 
 #if os(macOS)
+/// A device-local window preference, not a profile or a restored layout. Keep the previous width limits and default.
+private enum MacSidebarWidthPreference {
+    static let key = "mainWindow.sidebarWidth"
+    static let minimum: CGFloat = 190
+    static let standard: CGFloat = 216
+    static let maximum: CGFloat = 260
+
+    static func savedWidth() -> CGFloat {
+        #if DEBUG
+        // Isolated QA must not read or change the owner's window preferences, as for mainWindow.frame.
+        if UserDefaults.standard.bool(forKey: "qaIsolatedData") { return standard }
+        #endif
+        guard let value = UserDefaults.standard.object(forKey: key) as? NSNumber, value.doubleValue.isFinite else { return standard }
+        return min(maximum, max(minimum, CGFloat(value.doubleValue)))
+    }
+
+    /// Allow half a point of rounding at the native divider, not a squeezed or collapsed column.
+    static func measuredWidth(_ width: CGFloat) -> CGFloat? {
+        guard width.isFinite, width >= minimum - 0.5, width <= maximum + 0.5 else { return nil }
+        return min(maximum, max(minimum, width.rounded()))
+    }
+}
+
+/// Watches the native split view that actually contains this sidebar, without replacing its delegate or its gestures.
+/// NSViewRepresentable marks the pane so another split view (the assistant's inspector, or one inside a page) cannot
+/// write the preference. If the containing view cannot be identified, leave the previous width intact.
+private struct MacSidebarWidthObserver: NSViewRepresentable {
+    func makeNSView(context: Context) -> Anchor { Anchor() }
+    func updateNSView(_ view: Anchor, context: Context) {}
+    static func dismantleNSView(_ view: Anchor, coordinator: ()) { view.finish(); view.stop() }
+
+    final class Anchor: NSView {
+        private struct Sample {
+            let width: CGFloat
+            let splitWidth: CGFloat
+            let windowWidth: CGFloat
+        }
+        private var pending: Sample?
+        private weak var pendingSplit: NSSplitView?
+        private var timer: Timer?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stop()
+            guard let window else { return }
+            #if DEBUG
+            if UserDefaults.standard.bool(forKey: "qaIsolatedData") { return }
+            #endif
+            let center = NotificationCenter.default
+            center.addObserver(self, selector: #selector(resized), name: NSSplitView.didResizeSubviewsNotification, object: nil)
+            center.addObserver(self, selector: #selector(closing), name: NSWindow.willCloseNotification, object: window)
+            center.addObserver(self, selector: #selector(closing), name: NSApplication.willTerminateNotification, object: nil)
+        }
+
+        private var enclosingSplit: NSSplitView? {
+            var ancestor = superview
+            while let view = ancestor {
+                if let split = view as? NSSplitView { return split }
+                ancestor = view.superview
+            }
+            return nil
+        }
+
+        private func sample(in split: NSSplitView) -> Sample? {
+            guard let window, split.window === window, !window.inLiveResize, split.isVertical,
+                  split === enclosingSplit, split.arrangedSubviews.count > 1,
+                  let pane = split.arrangedSubviews.first, isDescendant(of: pane),
+                  !pane.isHiddenOrHasHiddenAncestor, !split.isSubviewCollapsed(pane),
+                  let width = MacSidebarWidthPreference.measuredWidth(pane.frame.width) else { return nil }
+            return Sample(width: width, splitWidth: split.frame.width, windowWidth: window.frame.width)
+        }
+
+        @objc private func resized(_ notification: Notification) {
+            // Only a drag of this divider counts: the button is down with the pointer on the pane's edge. Layout, window
+            // resizing and the sidebar button move it too, with the pointer elsewhere or no button down.
+            guard let split = notification.object as? NSSplitView, split === enclosingSplit, dragsDivider(of: split) else { return }
+            timer?.invalidate(); timer = nil
+            pending = sample(in: split)
+            pendingSplit = pending == nil ? nil : split
+            if pending != nil { schedule() }
+        }
+
+        private func dragsDivider(of split: NSSplitView) -> Bool {
+            guard NSEvent.pressedMouseButtons & 1 != 0, let window, let pane = split.arrangedSubviews.first else { return false }
+            let pointer = split.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            // At the narrowest and widest the pointer runs on ahead of the divider.
+            let edge = pane.frame.maxX, width = pane.frame.width
+            if width <= MacSidebarWidthPreference.minimum + 0.5 { return pointer.x < edge + 12 }
+            if width >= MacSidebarWidthPreference.maximum - 0.5 { return pointer.x > edge - 12 }
+            return abs(pointer.x - edge) < 12
+        }
+
+        private func schedule() {
+            // Coalesce the resize notifications from a drag, instead of making a defaults write for every frame.
+            timer = Timer.scheduledTimer(timeInterval: 0.15, target: self, selector: #selector(settled), userInfo: nil, repeats: false)
+        }
+        @objc private func settled(_ timer: Timer) {
+            self.timer = nil
+            if NSEvent.pressedMouseButtons & 1 != 0, pending != nil { schedule(); return }
+            finish()
+        }
+        @objc private func closing(_ notification: Notification) { finish() }
+
+        func finish() {
+            timer?.invalidate(); timer = nil
+            defer { pending = nil; pendingSplit = nil }
+            // Discard a sample if the pane was hidden, squeezed or replaced before the drag settled. In particular a
+            // pending width must not be saved when a narrow window or reading mode changes the native layout.
+            guard NSEvent.pressedMouseButtons & 1 == 0, let pending, let split = pendingSplit,
+                  let current = sample(in: split), current.width == pending.width,
+                  abs(current.splitWidth - pending.splitWidth) < 0.5,
+                  abs(current.windowWidth - pending.windowWidth) < 0.5 else { return }
+            if UserDefaults.standard.object(forKey: MacSidebarWidthPreference.key) as? Double != Double(current.width) {
+                UserDefaults.standard.set(Double(current.width), forKey: MacSidebarWidthPreference.key)
+            }
+        }
+
+        func stop() {
+            NotificationCenter.default.removeObserver(self)
+            timer?.invalidate(); timer = nil
+            pending = nil; pendingSplit = nil
+        }
+    }
+}
+
 /// Content-first sidebar: grouped rows, neutral selection, and ⌘1–⌘8 to switch sections.
 private struct MacSidebar: View {
     @Environment(Store.self) private var store
     @Environment(Updates.self) private var updates
     /// The section on screen was chosen again: setting the same section changes nothing, so the pushed pages stayed.
     let reselect: () -> Void
+    /// Selecting a Settings category returns to the root form before changing its visible group.
+    let openSettingsCategory: (MacSettingsCategory) -> Void
     private var groups: [(title: String, items: [AppSection])] {
         let groups: [(title: String, items: [AppSection])] = [(L10n.text("Browse"), [.home, .discover, .search, .live, .music, .manga, .novels, .sites, .files]),
                                                              (L10n.text("Library"), [.history, .favorites, .downloads, .incognito, .settings])]
@@ -914,11 +1120,9 @@ private struct MacSidebar: View {
         #endif
         let shown = groups.map { (title: $0.title, items: $0.items.filter { !store.hiddenSections.contains($0) }) }
         // The Holidays tab ends Library, or leads Browse, while a holiday lasts.
-        switch Festivals.shared.tab {
-        case .first: return [(title: shown[0].title, items: [.festival] + shown[0].items), shown[1]]
-        case .last, .more: return [shown[0], (title: shown[1].title, items: shown[1].items + [.festival])]
-        default: return shown
-        }
+        // The website's own tabs do the same, wherever the feed puts them.
+        let visiting = Festivals.shared.placing([.home]), home = visiting.firstIndex(of: .home) ?? 0
+        return [(title: shown[0].title, items: visiting[..<home] + shown[0].items), (title: shown[1].title, items: shown[1].items + visiting[(home + 1)...])]
     }
 
     var body: some View {
@@ -945,15 +1149,72 @@ private struct MacSidebar: View {
                                 else if store.section == item { reselect() }
                                 else { store.section = item }
                             }
+                            .contextMenu { if toggles { IncognitoScopeToggles() } }
                         }
                     }
                 }
+                // Under Settings, show its categories in the same sidebar, as System Settings does.
+                if store.section == .settings {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L10n.text("Categories"))
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(decor == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Brand.accent.opacity(0.85)))
+                            .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 4)
+                            .accessibilityAddTraits(.isHeader)
+                        ForEach(MacSettingsCategory.allCases) { category in
+                            MacSettingsCategoryRow(category: category, selected: store.macSettingsCategory == category) {
+                                withAnimation(ContinuousMotion.settle) { openSettingsCategory(category) }
+                            }
+                        }
+                    }
+                    .transition(ContinuousMotion.panelTransition)
+                }
             }
+            .animation(ContinuousMotion.settle, value: store.section == .settings)
             .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 12)
         }
         .scrollIndicators(.never)
         .safeAreaInset(edge: .bottom, spacing: 0) { SidebarStatus() }
         .background { ThemedSidebarFill() }
+    }
+}
+
+private struct MacSettingsCategoryRow: View {
+    let category: MacSettingsCategory
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        let themed = ColorThemes.shared.tintsChrome
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: category.symbol)
+                    .font(.system(size: 12))
+                    .frame(width: 20)
+                    .foregroundStyle(themed ? AnyShapeStyle(Brand.accent.opacity(selected ? 1 : 0.8))
+                                     : selected ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                Text(category.title)
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(themed && selected ? AnyShapeStyle(Brand.accent) : AnyShapeStyle(.primary))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.leading, 10)
+            .frame(height: 30)
+            .background {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(themed ? Brand.accent.opacity(selected ? 0.2 : (hovering ? 0.08 : 0))
+                                 : Color.primary.opacity(selected ? 0.11 : (hovering ? 0.05 : 0)))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.smooth(duration: 0.15), value: hovering)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+        .accessibilityIdentifier("settings.category." + category.rawValue)
     }
 }
 
@@ -1031,7 +1292,7 @@ extension AppSection {
         case .history: "history"
         case .settings: "sliders"
         case .incognito: "eye-off"
-        case .messages, .more, .nowPlaying, .festival: nil
+        case .messages, .more, .nowPlaying, .festival, .activity1, .activity2, .activity3: nil
         }
     }
 }
@@ -1467,17 +1728,21 @@ private struct MacSwipeBack: NSViewRepresentable {
         // and frame are remembered from when it was last in one: a weak area that deallocated there let every later
         // swipe pass through.
         if let area { remember(area) }
+        let starts = !event.phase.isDisjoint(with: [.began, .mayBegin])
         // A sheet or the player in its own window is not this stack; a wheel notch is not a swipe;
         // a modifier makes it a zoom or the like, which stays the page's; the sidebar is not the page.
         guard let window, event.window === window, isEnabled(), event.hasPreciseScrollingDeltas,
               event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
               frame.contains(event.locationInWindow),
               !belongsToPage(event, in: window)
-        else { return true }
+        else {
+            if starts { tracker.reset() }
+            return true
+        }
         switch tracker.swipe(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
                              directionInverted: event.isDirectionInvertedFromDevice,
-                             starts: !event.phase.isDisjoint(with: [.began, .mayBegin]),
-                             momentum: !event.momentumPhase.isEmpty) {
+                             starts: starts, momentum: !event.momentumPhase.isEmpty,
+                             tracked: !event.phase.isEmpty || !event.momentumPhase.isEmpty) {
         case .ignore:
             return true
         case .sideways:
@@ -1667,10 +1932,12 @@ private struct TabBadgeSymbol: UIViewRepresentable {
     private final class Symbol: UIImageView {}
 }
 
-/// A native context menu on the phone's More tab (#6509). UIKit owns the long press and normal tab selection.
-/// If the system does not expose this particular tab as an accessibility target, leave the tab bar alone: guessing
+/// Native context menus on the phone's tab bar (#6509, #9361). UIKit owns the long press and normal tab selection.
+/// More keeps its menu of sections kept in More; any other tab with a configured `TabLongPressActions` destination
+/// offers that one action. If the system does not expose a tab as an accessibility target, leave the bar alone: guessing
 /// from its index or equal-width regions would also catch the mini player or a neighboring tab on a minimized bar.
-private struct MoreTabShortcuts: UIViewRepresentable {
+private struct TabShortcuts: UIViewRepresentable {
+    var actions: TabLongPressActions
     var sections: [AppSection]
     var choose: (AppSection) -> Void
 
@@ -1685,6 +1952,7 @@ private struct MoreTabShortcuts: UIViewRepresentable {
 
     func updateUIView(_ view: Anchor, context: Context) {
         let coordinator = context.coordinator
+        coordinator.actions = actions
         coordinator.sections = sections
         coordinator.choose = choose
         coordinator.attach(view)
@@ -1707,6 +1975,7 @@ private struct MoreTabShortcuts: UIViewRepresentable {
     }
 
     @MainActor final class Coordinator: NSObject, UIContextMenuInteractionDelegate {
+        var actions = TabLongPressActions()
         var sections: [AppSection] = []
         var choose: ((AppSection) -> Void)?
         private weak var bar: UITabBar?
@@ -1743,21 +2012,19 @@ private struct MoreTabShortcuts: UIViewRepresentable {
             return nil
         }
 
-        /// The label is assigned by tabLabel. Require an exact, unambiguous public accessibility target,
+        /// The identifier is assigned by tabLabel. Require an exact, unambiguous public accessibility target,
         /// either the item itself or a hit view belonging to it. A system tab without exposed identity is not a target.
-        private func isMore(at location: CGPoint, in bar: UITabBar) -> Bool {
-            guard let window = bar.window, !bar.isHidden, bar.bounds.contains(location),
-                  bar.convert(bar.bounds, to: window).midY > window.bounds.midY,
-                  let items = bar.items else { return false }
-            let identifier = "root.tab." + AppSection.more.rawValue
-            let title = AppSection.more.title
+        private func isHit(_ section: AppSection, at location: CGPoint, in bar: UITabBar,
+                           items: [UITabBarItem], pointInScreen: CGPoint, barFrame: CGRect,
+                           identifierOnly: Bool) -> Bool {
+            let identifier = "root.tab." + section.rawValue
+            let title = section.title
             let matchingItems = items.filter {
-                $0.accessibilityIdentifier == identifier || $0.accessibilityLabel == title || $0.title == title
+                $0.accessibilityIdentifier == identifier ||
+                    (!identifierOnly && ($0.accessibilityLabel == title || $0.title == title))
             }
             guard matchingItems.count == 1, let item = matchingItems.first else { return false }
-            let pointInScreen = bar.convert(location, to: window.screen.coordinateSpace)
             let frame = item.accessibilityFrame
-            let barFrame = bar.convert(bar.bounds, to: window.screen.coordinateSpace)
             // Some UIKit items do not report their individual frame. A whole-bar frame is not enough.
             if !frame.isEmpty, !frame.isInfinite, frame.width < barFrame.width,
                barFrame.contains(frame), frame.contains(pointInScreen) {
@@ -1766,7 +2033,7 @@ private struct MoreTabShortcuts: UIViewRepresentable {
             var view = bar.hitTest(location, with: nil)
             while let target = view, target !== bar {
                 if target.accessibilityIdentifier == identifier ||
-                    (target.isAccessibilityElement && target.accessibilityLabel == title) {
+                    (!identifierOnly && target.isAccessibilityElement && target.accessibilityLabel == title) {
                     return true
                 }
                 view = target.superview
@@ -1774,19 +2041,49 @@ private struct MoreTabShortcuts: UIViewRepresentable {
             return false
         }
 
+        private func section(at location: CGPoint, in bar: UITabBar) -> AppSection? {
+            guard let window = bar.window, !bar.isHidden, bar.bounds.contains(location),
+                  bar.convert(bar.bounds, to: window).midY > window.bounds.midY,
+                  let items = bar.items else { return nil }
+            let pointInScreen = bar.convert(location, to: window.screen.coordinateSpace)
+            let barFrame = bar.convert(bar.bounds, to: window.screen.coordinateSpace)
+            for section in AppSection.allCases where isHit(section, at: location, in: bar, items: items,
+                                                          pointInScreen: pointInScreen, barFrame: barFrame,
+                                                          identifierOnly: true) {
+                return section
+            }
+            // Fall back to an exact title for More on systems that don't expose the item's identifier (#6509).
+            if isHit(.more, at: location, in: bar, items: items, pointInScreen: pointInScreen,
+                     barFrame: barFrame, identifierOnly: false) { return .more }
+            return nil
+        }
+
         func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                     configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-            guard interaction === self.interaction, let bar, !sections.isEmpty, isMore(at: location, in: bar) else {
+            guard interaction === self.interaction, let bar, let section = section(at: location, in: bar) else {
                 return nil
             }
+            if section == .more, !sections.isEmpty {
+                return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+                    let actions = self?.sections.map { section in
+                        UIAction(title: section.title, image: MenuIcon.uiImage(section.icon)) { [weak self] _ in
+                            guard let self, self.bar?.window != nil, self.sections.contains(section) else { return }
+                            self.choose?(section)
+                        }
+                    } ?? []
+                    return UIMenu(children: actions)
+                }
+            }
+            guard let targetRaw = actions.action(for: section.rawValue),
+                  let target = AppSection(rawValue: targetRaw), target != section else { return nil }
             return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
-                let actions = self?.sections.map { section in
-                    UIAction(title: section.title, image: MenuIcon.uiImage(section.icon)) { [weak self] _ in
-                        guard let self, self.bar?.window != nil, self.sections.contains(section) else { return }
-                        self.choose?(section)
-                    }
-                } ?? []
-                return UIMenu(children: actions)
+                guard let self else { return UIMenu(children: []) }
+                let action = UIAction(title: target.title, image: MenuIcon.uiImage(target.icon)) { [weak self] _ in
+                    guard let self, self.bar?.window != nil,
+                          self.actions.action(for: section.rawValue) == targetRaw else { return }
+                    self.choose?(target)
+                }
+                return UIMenu(children: [action])
             }
         }
     }

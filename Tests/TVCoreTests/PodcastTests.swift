@@ -468,3 +468,89 @@ func liveApplePodcastsLinksAndFallback() async throws {
     #expect((200..<300).contains(http.statusCode))
     #expect(http.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("audio/") == true)
 }
+
+/// #8140: downloaded episodes play from their file, and go once they have been played, never while the player holds them.
+@MainActor @Test func downloadedEpisodesPlayFromTheirFileAndGoOncePlayed() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: "podcast-downloads-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let episodes = (1...14).map {
+        PodcastEpisode(feed: feedURL, guid: "e\($0)", title: "Episode \($0)", published: Date(timeIntervalSince1970: Double($0) * 86_400),
+                       duration: 1000, audio: URL(string: "https://cdn.example.com/e\($0).mp3")!)
+    }
+    let saved = Date().addingTimeInterval(-60)
+    let items = episodes.prefix(2).map { MusicDownload(track: $0.track(show: "Show", cover: nil), created: saved, status: .completed, media: "audio.mp3") }
+    for item in items {
+        let folder = root.appending(path: item.id.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("ID3".utf8).write(to: folder.appending(path: "audio.mp3"))
+    }
+    try JSONEncoder().encode(items).write(to: root.appending(path: "music-downloads.json"))
+    let downloads = MusicDownloadLibrary(root: root)
+    #expect(downloads.episodeFile(episodes[0].id)?.isFileURL == true && downloads.episodeFile(episodes[2].id) == nil)
+
+    let library = PodcastLibrary(store: nil)
+    var played = 0
+    library.onPlayed = { played += 1 }
+    library.record(episodes[0].id, position: 500, duration: 1000)
+    #expect(played == 0 && library.playedDownloads(in: downloads.items, playing: nil).isEmpty)
+    // Half a minute from its end it counts as played, and is still playing.
+    library.record(episodes[0].id, position: 975, duration: 1000)
+    #expect(played == 1 && library.playedDownloads(in: downloads.items, playing: episodes[0].id).isEmpty)
+    // The player goes back to its start when it ends: still played.
+    library.record(episodes[0].id, position: 0, duration: 1000)
+    #expect(library.state(of: episodes[0]) == .played)
+    #expect(library.playedDownloads(in: downloads.items, playing: episodes[1].id) == [items[0].id])
+    // Heard again, it is in progress; saved again after it was played, it stays.
+    library.record(episodes[0].id, position: 40, duration: 1000)
+    #expect(library.state(of: episodes[0]) != .played)
+    library.setPlayed(true, [episodes[0]])
+    var again = items[0]
+    again.finished = Date().addingTimeInterval(60)
+    #expect(library.playedDownloads(in: [again], playing: nil).isEmpty)
+
+    // The bulk button takes the ten newest not played.
+    library.setPlayed(true, [episodes[13]])
+    #expect(library.latestUnplayed(episodes).map(\.guid) == (4...13).reversed().map { "e\($0)" })
+}
+
+/// Radio stations (#9083) are made only from web stream addresses, an unnamed one takes its host,
+/// adding the same stream twice keeps one, and the track carries the radio source key the player
+/// resolves and records by.
+@Test func radioStationMakeAddAndTrack() {
+    #expect(RadioStation.make(name: "News", address: "https://radio.example.com/live.mp3")?.name == "News")
+    #expect(RadioStation.make(name: "  ", address: " http://radio.example.com/live ")?.name == "radio.example.com")
+    #expect(RadioStation.make(name: "News", address: "radio.example.com/live") == nil)
+    #expect(RadioStation.make(name: "News", address: "ftp://radio.example.com/live") == nil)
+    #expect(RadioStation.make(name: "News", address: "") == nil)
+    let station = RadioStation.make(name: "News", address: "https://radio.example.com/live.mp3")!
+    let once = RadioStation.adding(station, to: [])
+    #expect(RadioStation.adding(station, to: once).count == 1)
+    #expect(station.track.source?.isRadio == true)
+    #expect(station.track.source?.address == "https://radio.example.com/live.mp3")
+    #expect(station.track.title == "News" && station.track.artists == [L10n.text("Radio")])
+}
+
+@MainActor @Test func radioStationsAreKept() throws {
+    let suite = "Radio-" + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let station = try #require(RadioStation.make(name: "News", address: "https://radio.example.com/live.mp3"))
+    let stations = RadioStations(defaults: defaults)
+    stations.add(station); stations.add(station)
+    #expect(RadioStations(defaults: defaults).all == [station])
+    stations.remove(station)
+    #expect(RadioStations(defaults: defaults).all.isEmpty)
+}
+
+/// "Play a podcast" (#8377) starts the newest episode not yet played, and nothing when caught up.
+@MainActor @Test func podcastNextToPlaySkipsPlayed() async {
+    let library = PodcastLibrary(store: nil)
+    let episodes = [episode("b", daysAgo: 1), episode("a", daysAgo: 8)]
+    library.subscribe(PodcastShow(feed: feedURL, title: "Show"), episodes: episodes)
+    await library.reloadRecent()
+    #expect(library.nextToPlay?.guid == "b")
+    library.setPlayed(true, [episodes[0]])
+    #expect(library.nextToPlay?.guid == "a")
+    library.setPlayed(true, [episodes[1]])
+    #expect(library.nextToPlay == nil)
+}

@@ -115,6 +115,9 @@ public struct DownloadItem: Codable, Identifiable, Hashable, Sendable {
     public internal(set) var duration: Double?
     /// Whether it can play before it is whole (`TransferPlan.streams`); nil until its link has been looked at.
     public internal(set) var streams: Bool?
+    /// The source's own name for the quality it began with (#6438), asked for again when its link is renewed: another
+    /// quality is another file, and the download would start over.
+    public internal(set) var choice: String?
 
     /// Shared download files can be watched by different local profiles. Older indexes have no checkpoints.
     public internal(set) var watchProgress: [String: DownloadWatchProgress]?
@@ -405,12 +408,18 @@ public struct DownloadItem: Codable, Identifiable, Hashable, Sendable {
     /// Deleted downloads whose files are still going. What the app was closed on goes at the next launch.
     private var leftovers: URL { root.appending(path: "Removed") }
     private func deleteLeftovers() {
+        if root == Self.defaultRoot { Task.detached(priority: .utility) { await CENCFiles.shared.clearEarlier() } }
         Self.delete((try? FileManager.default.contentsOfDirectory(at: leftovers, includingPropertiesForKeys: nil)) ?? [])
     }
     @discardableResult
     private nonisolated static func delete(_ folders: [URL]) -> Task<Void, Never>? {
         guard !folders.isEmpty else { return nil }
-        return Task.detached(priority: .utility) { for folder in folders { try? FileManager.default.removeItem(at: folder) } }
+        return Task.detached(priority: .utility) {
+            for folder in folders {
+                Transfer.discardCopies(of: folder)
+                try? FileManager.default.removeItem(at: folder)
+            }
+        }
     }
 
     public func pauseAll() {
@@ -500,6 +509,18 @@ public struct DownloadItem: Codable, Identifiable, Hashable, Sendable {
         }
         running[id] = (run, task, meter)
         onStart?()
+    }
+
+    /// The quality to fetch `item` in: what it began with, the source's first for one begun before this was kept, and
+    /// for a new one what playback would pick without asking (#6438), or the source's first when it would ask.
+    public func quality(for item: DownloadItem, in plan: PlaybackPlan) -> PlaybackChoice? {
+        let item = self.item(id: item.id) ?? item
+        if item.choice != nil || item.kind != nil {
+            return plan.choices.first { $0.name == item.choice } ?? plan.choices.first
+        }
+        let picked = RememberedQuality.automaticChoice(in: plan, for: item.source.siteKey, defaults: defaults) ?? plan.choices.first
+        update(item.id) { $0.choice = picked?.name }; save()
+        return picked
     }
 
     private func resolve(_ id: String) async throws -> Channel {

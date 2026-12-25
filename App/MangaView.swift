@@ -8,10 +8,19 @@ enum MangaCategoryLayout {
     static let rowSpacing: CGFloat = max(Layout.cardSpacing, Layout.sectionSpacing * 0.5)
 }
 
+/// The rows of the reader's own comics at the top of the Manga page, each hidden on its own (#9804, #6857) as Watch Now's
+/// are. Both show until switched off, and hiding one keeps what it lists.
+enum MangaPageRows {
+    static let historyKey = "manga.showsContinueReading"
+    static let favoritesKey = "manga.showsFavorites"
+}
+
 /// The Manga section: what the viewer is reading and saved, then the chosen Venera source's explore pages.
 struct MangaView: View {
     @State private var store = MangaStore.shared
     @Environment(\.openRoute) private var openRoute
+    @StoredSetting(MangaPageRows.historyKey) private var showsHistory = true
+    @StoredSetting(MangaPageRows.favoritesKey) private var showsFavorites = true
 
     var body: some View {
         Group {
@@ -20,7 +29,7 @@ struct MangaView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Layout.sectionSpacing) {
-                        if !store.history.isEmpty {
+                        if showsHistory, !store.history.isEmpty {
                             let history = Array(store.history.prefix(20))
                             let captions = Dictionary(history.map { ($0.id, MangaProgressText.short($0)) }, uniquingKeysWith: { a, _ in a })
                             MangaShelfRow(title: L10n.text("Continue Reading"), comics: history.map(\.comic), captions: captions,
@@ -37,7 +46,7 @@ struct MangaView: View {
                                     }
                             }
                         }
-                        if !store.favorites.isEmpty {
+                        if showsFavorites, !store.favorites.isEmpty {
                             // Those with new chapters first, saying how many (#1105).
                             let favorites = store.favoritesByUpdates.prefix(30)
                             MangaShelfRow(title: L10n.text("Favorites"), comics: favorites.map(\.comic),
@@ -64,6 +73,9 @@ struct MangaView: View {
                         } else if !store.sources.isEmpty {
                             if let source = store.currentSource {
                                 MangaSourceBrowse(source: source.key, revision: source.revision)
+                            } else {
+                                EmptyResults(symbol: "eye.slash", title: L10n.text("No Comic Sources"),
+                                             message: L10n.text("Every comic source is hidden. Show them again under Comic Sources › Check Comic Sources."))
                             }
                         }
                     }
@@ -131,7 +143,7 @@ private struct MangaSourcePickerTV: View {
         TVSettingsListPage(symbol: "books.vertical", title: L10n.text("Switch Source"),
                           subtitle: store.currentSource.map { ContentText.display($0.name) }) {
             TVSettingsSection(title: L10n.text("Comic Sources")) {
-                TVSettingsColumns { ForEach(store.sources) { source in
+                TVSettingsColumns { ForEach(store.visibleSources) { source in
                     let chosen = source.key == store.currentSource?.key
                     TVSettingsAction(title: ContentText.display(source.name), value: chosen ? "✓" : nil) {
                         store.selectedSource = source.key
@@ -294,7 +306,7 @@ struct MangaSourceBrowse: View {
                 // discoverable way in (#8151, lost in the header redesign).
                 if hasCategories {
                     Button { openRoute?(Route { AnyView(MangaCategoriesView(source: source)) }) } label: {
-                        Label(info.flatMap { $0.text($0.categoryTitle ?? "") }.flatMap { $0.isEmpty ? nil : $0 } ?? L10n.text("Categories"),
+                        Label(info?.ownCategoryTitle ?? L10n.text("Categories"),
                               systemImage: "square.grid.2x2")
                             .font(.subheadline.weight(.semibold))
                             .lineLimit(1)
@@ -846,6 +858,12 @@ struct MangaSearchView: View {
     private var searchID: String { "\(submitted)|\(attempt)" }
     private var allFailed: Bool { total > 0 && searched >= total && comics.isEmpty && failures.count == total }
 
+    /// `asked`: words to search for as it opens (a book on someone's profile).
+    init(asked: String = "") {
+        _query = State(initialValue: asked)
+        _submitted = State(initialValue: asked)
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: searchSpacing) {
@@ -869,7 +887,7 @@ struct MangaSearchView: View {
                         submit(force: true)
                     }
                     EmptyResults(symbol: "magnifyingglass", title: L10n.text("Search Comics"),
-                                 message: L10n.text("Searches all %d installed sources.", store.sources.count))
+                                 message: L10n.text("Searches all %d installed sources.", store.visibleSources.count))
                 } else if store.sources.isEmpty {
                     EmptyResults(symbol: "books.vertical", title: L10n.text("No Comic Sources"),
                                  message: L10n.text("Add comic sources under Sources › Comic Sources to read comics here."))
@@ -943,7 +961,7 @@ struct MangaSearchView: View {
             #endif
             guard !submitted.isEmpty, !store.sources.isEmpty, loadedID != searchID else { return }
             loadedID = searchID
-            comics = []; failures = []; searched = 0; total = store.sources.count; loading = true
+            comics = []; failures = []; searched = 0; total = store.visibleSources.count; loading = true
             // The replaced search is cancelled now, but not drained: generations share one
             // `SearchWidths` lane (`MangaSearchLane`), so the two groups together never hold more
             // runtimes than the width allows (#8116), and each place an old source frees goes to the
@@ -1009,7 +1027,7 @@ struct MangaSearchView: View {
     /// twenty deep, as on the video, music and live pages. Incognito searches are not noted (#3021);
     /// the tvOS settle timer submits without `force`, so half-typed words are not noted either.
     private func remember(_ text: String) {
-        guard Incognito.remembers else { return }
+        guard Incognito.remembers(.manga) else { return }
         historyData = SearchHistory.encode(SearchHistory.adding(text, to: history))
     }
 
@@ -1044,7 +1062,7 @@ struct MangaSearchView: View {
     /// source. The shared lane bounds both operations across replacement searches.
     private func search(keyword: String, mine: Int) async {
         guard !Task.isCancelled, generation == mine else { return }
-        let sources = store.sources
+        let sources = store.visibleSources
         defer { if generation == mine { loading = false } }
         let width = SearchWidths.width(.javascript)
         await withTaskGroup(of: (MangaInstalledSource, Result<[MangaComic], MangaSearchFailure>)?.self) { group in
@@ -1135,7 +1153,7 @@ struct MangaSourceSearchView: View {
     /// The same past searches as the all-sources page (one history for comic searching), noted the
     /// same way: Return or a picked word, never in incognito (#3021).
     private func remember(_ text: String) {
-        guard Incognito.remembers else { return }
+        guard Incognito.remembers(.manga) else { return }
         historyData = SearchHistory.encode(SearchHistory.adding(text, to: history))
     }
 
@@ -1234,30 +1252,44 @@ struct MangaLibraryView: View {
     enum Kind { case favorites, history, bookmarks }
     let kind: Kind
     @State private var store = MangaStore.shared
+    /// Narrows the grid by title, author or tag (#4720): a long Favorites list was a scroll to find
+    /// one comic in, where the bookshelf already searches.
+    @State private var query = ""
+    /// How Favorites are ordered (#4720), kept across visits as the bookshelf's sort is.
+    @StoredSetting("manga.favoriteSort") private var sort = MangaLibrary.FavoriteSort.updates
+    private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
     var body: some View {
+        // Worked out once for the grid and its empty state; with nothing typed every comic stays.
+        let favorites = kind == .favorites ? MangaLibrary.sorted(store.favoritesByUpdates, by: sort).filter { $0.comic.matches(query) } : []
+        let history = kind == .history ? store.history.filter { $0.comic.matches(query) } : []
+        let bookmarks = kind == .bookmarks ? MangaLibrary.bookmarkedComics(store.bookmarks).filter { $0.comic.matches(query) } : []
         ScrollView {
             LazyVGrid(columns: MangaLayout.columns, alignment: .leading, spacing: Layout.gridRowSpacing) {
                 switch kind {
                 case .favorites:
-                    ForEach(store.favoritesByUpdates) { favorite in
+                    ForEach(favorites) { favorite in
                         MangaComicLink(comic: favorite.comic, caption: MangaProgressText.updates([favorite.comic])[favorite.id], showsSource: true,
                                        newChapters: store.newChapters(favorite.comic))
                             .contextMenu { Button(L10n.text("Remove from Favorites"), systemImage: "heart.slash", role: .destructive) { store.toggleFavorite(favorite.comic) } }
                     }
                 case .history:
-                    ForEach(store.history) { progress in
+                    ForEach(history) { progress in
                         MangaComicLink(comic: progress.comic, caption: MangaProgressText.short(progress))
                             .contextMenu { Button(L10n.text("Remove from History"), menuIcon: "trash", role: .destructive) { store.forget(progress) } }
                     }
                 case .bookmarks:
-                    ForEach(MangaLibrary.bookmarkedComics(store.bookmarks)) { bookmark in
+                    ForEach(bookmarks) { bookmark in
                         MangaComicLink(comic: bookmark.comic, caption: bookmark.chapterTitle)
                     }
                 }
             }
             .padding(Layout.gutter)
             .frame(maxWidth: Layout.maxWidth).frame(maxWidth: .infinity)
+            if searching, favorites.isEmpty, history.isEmpty, bookmarks.isEmpty {
+                ContentUnavailableView.search(text: query).padding(.top, 40)
+            }
         }
+        .catalogSearchable(text: $query, prompt: L10n.text("Comic title or author"))
         .background { Backdrop() }
         .screenTitle(title)
         #if !os(tvOS)
@@ -1266,6 +1298,17 @@ struct MangaLibraryView: View {
                 Button(L10n.text("Clear"), role: .destructive) { store.clearHistory() }
             }
             if kind == .favorites, !store.favorites.isEmpty {
+                Menu {
+                    Picker(L10n.text("Sort By"), selection: $sort) {
+                        Text(L10n.text("New Chapters First")).tag(MangaLibrary.FavoriteSort.updates)
+                        Text(L10n.text("Title")).tag(MangaLibrary.FavoriteSort.title)
+                        Text(L10n.text("Recently Added")).tag(MangaLibrary.FavoriteSort.added)
+                    }
+                } label: {
+                    MenuIcon.toolbarImage("arrow.up.arrow.down")
+                }
+                .accessibilityLabel(L10n.text("Sort By"))
+                .accessibilityIdentifier("manga.favorites.sort")
                 // Ask every favorite's source now, past the six-hour wait: new chapters shouldn't
                 // have to wait for the next automatic round to be badged.
                 Button { store.checkUpdates(force: true) } label: {
@@ -1363,7 +1406,7 @@ private struct MangaSourceSwitch: View {
     var body: some View {
         Menu {
             Picker(L10n.text("Comic Sources"), selection: Binding(get: { store.currentSource?.key ?? "" }, set: { store.selectedSource = $0 })) {
-                ForEach(store.sources) { Text(ContentText.display($0.name)).tag($0.key) }
+                ForEach(store.visibleSources) { Text(ContentText.display($0.name)).tag($0.key) }
             }
             .pickerStyle(.inline)
         } label: {

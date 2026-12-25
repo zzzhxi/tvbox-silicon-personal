@@ -41,10 +41,20 @@ public enum SourceMediaKinds {
     }
 
     public static func set(_ kind: SourceMediaKind, for site: Site, origin: URL, defaults: UserDefaults = .standard) {
+        set(kind, for: [(site: site, origin: origin)], defaults: defaults)
+    }
+
+    /// Marks several sources at once, writing defaults and posting `changed` once, so adding every suggested
+    /// source doesn't refresh the music catalog once per source (#9145).
+    public static func set(_ kind: SourceMediaKind, for sources: [(site: Site, origin: URL)], defaults: UserDefaults = .standard) {
         var saved = values(defaults)
-        let id = id(site, origin: origin)
-        guard saved[id] != (kind == .automatic ? nil : kind.rawValue) else { return }
-        saved[id] = kind == .automatic ? nil : kind.rawValue
+        let value = kind == .automatic ? nil : kind.rawValue
+        var anyChange = false
+        for source in sources {
+            let id = id(source.site, origin: source.origin)
+            if saved[id] != value { saved[id] = value; anyChange = true }
+        }
+        guard anyChange else { return }
         defaults.set(saved, forKey: key)
         if defaults == .standard { cache.value = saved }
         if Thread.isMainThread { NotificationCenter.default.post(name: changed, object: nil) }
@@ -125,10 +135,24 @@ enum MusicSpiderItems {
     ]
 
     static func artists(_ text: String) -> [String] {
-        let line = text.components(separatedBy: " · ").first ?? text
+        // Remarks also combine the two ("周杰伦·3:45", "3:45 · 周杰伦 · 网易云"): the artist is the first " · " segment
+        // with anything left once its lengths and qualities are out. Read whole, "周杰伦·3:45" was one bogus artist no
+        // catalog could match. A "·" without spaces is otherwise part of a name ("泰勒·斯威夫特") and stays.
+        let segments = text.components(separatedBy: " · ").map { segment in
+            segment.components(separatedBy: "·").map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty && duration($0) == nil && !notArtists.contains($0.lowercased()) }
+                .joined(separator: "·")
+        }
+        guard let line = segments.first(where: { !$0.isEmpty }) else { return [] }
         return line.components(separatedBy: artistSeparators)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && duration($0) == nil && !notArtists.contains($0.lowercased()) }
+    }
+
+    /// The length remarks carry, alone ("3:45") or beside the artist ("周杰伦·3:45"); nil when
+    /// no segment of the remarks is a length.
+    static func length(inRemarks text: String) -> Double? {
+        text.components(separatedBy: "·").lazy.compactMap { duration($0) }.first
     }
 
     /// A length as remarks write it ("3:45", "1:02:03"), in seconds; nil for anything else.
@@ -169,7 +193,7 @@ enum MusicSpiderItems {
         let credited = actors.isEmpty ? artists(video.remarks) : actors
         let (title, singers) = split(video.name.trimmingCharacters(in: .whitespacesAndNewlines), credited: credited)
         return MusicTrack(platform: .spider, songID: MusicSpiderReference.encode(["vod", spider.id, video.id]),
-                          title: title, artists: singers, duration: duration(video.remarks), artwork: video.poster)
+                          title: title, artists: singers, duration: length(inRemarks: video.remarks), artwork: video.poster)
     }
 
     static func track(_ episode: Episode, of video: Video, spider: MusicSpider) -> MusicTrack {

@@ -36,6 +36,28 @@ struct ShuffleLikedSongsIntent: AudioPlaybackIntent {
     }
 }
 
+/// "Play a podcast in Yingxia" (#8377): carries on with the episode in the player, or starts the
+/// newest unplayed one, without bringing the app to the front.
+struct PlayPodcastIntent: AudioPlaybackIntent {
+    static let title: LocalizedStringResource = "Play Podcast"
+    static let description = IntentDescription("Carries on with the podcast you were listening to, or plays the newest unplayed episode.")
+
+    @MainActor func perform() async throws -> some IntentResult {
+        let store = Store.shared
+        if store.music.track?.source?.podcastKey != nil {
+            if !store.music.isPlaying { store.music.toggle() }
+        } else if store.music.track == nil, store.music.library.resumePoint?.queue.current?.source?.podcastKey != nil {
+            store.music.resume()
+        } else {
+            // The list is read when Podcasts opens; Siri can ask before that.
+            if store.podcasts.recent.isEmpty { await store.podcasts.reloadRecent() }
+            guard let episode = store.podcasts.nextToPlay else { throw MusicIntentError.noPodcastEpisodes }
+            PodcastPlayer.play(episode, in: store.podcasts.recent, store: store)
+        }
+        return .result()
+    }
+}
+
 enum MusicIntents {
     @MainActor static func playLiked(shuffled: Bool) throws {
         let tracks = Store.shared.favorites.musicTracks
@@ -46,9 +68,12 @@ enum MusicIntents {
 }
 
 enum MusicIntentError: Error, CustomLocalizedStringResourceConvertible {
-    case noLikedSongs
+    case noLikedSongs, noPodcastEpisodes
     var localizedStringResource: LocalizedStringResource {
-        "You have no liked songs yet. Like a song from its menu first."
+        switch self {
+        case .noLikedSongs: "You have no liked songs yet. Like a song from its menu first."
+        case .noPodcastEpisodes: "No unplayed podcast episodes. Subscribe to a show in Music, Podcasts first."
+        }
     }
 }
 
@@ -107,6 +132,17 @@ struct ContinueWatchingIntent: AppIntent {
     }
 }
 
+struct ContinueReadingIntent: AppIntent {
+    static let title: LocalizedStringResource = "Continue Reading"
+    static let description = IntentDescription("Carries on with the book or comic you read most recently.")
+    static let openAppWhenRun = true
+
+    @MainActor func perform() async throws -> some IntentResult {
+        if await AppLinkBridge.perform(.continueReading, store: try AppLinkBridge.current()) == .noReading { throw AppLinkIntentError.noReading }
+        return .result()
+    }
+}
+
 /// A source of the subscriptions that are on, for Open Source; its id is the source's key.
 struct SourceEntity: AppEntity {
     static var typeDisplayRepresentation: TypeDisplayRepresentation { TypeDisplayRepresentation(name: "Source") }
@@ -142,7 +178,7 @@ extension AppLinkBridge {
 }
 
 enum AppLinkIntentError: Error, CustomLocalizedStringResourceConvertible {
-    case noWords, searchOff, noSource, notPlayable, noHistory, notReady
+    case noWords, searchOff, noSource, notPlayable, noHistory, noReading, notReady
     var localizedStringResource: LocalizedStringResource {
         switch self {
         case .notReady: "Yingxia is still starting. Try again in a moment."
@@ -151,6 +187,7 @@ enum AppLinkIntentError: Error, CustomLocalizedStringResourceConvertible {
         case .noSource: "That source isn't in your subscriptions, or it's hidden in Sources."
         case .notPlayable: "Only http and https links can be played."
         case .noHistory: "Nothing to continue yet: your playback history is empty."
+        case .noReading: "Nothing to continue yet: no book or comic has been read."
         }
     }
 }
@@ -163,6 +200,11 @@ struct YingxiaShortcuts: AppShortcutsProvider {
             "Play music with \(.applicationName)",
             "Resume music in \(.applicationName)",
         ], shortTitle: "Play Music", systemImageName: "music.note")
+        AppShortcut(intent: PlayPodcastIntent(), phrases: [
+            "Play a podcast in \(.applicationName)",
+            "Play podcasts in \(.applicationName)",
+            "Resume my podcast in \(.applicationName)",
+        ], shortTitle: "Play Podcast", systemImageName: "dot.radiowaves.left.and.right")
         AppShortcut(intent: ShuffleLikedSongsIntent(), phrases: [
             "Shuffle my liked songs in \(.applicationName)",
             "Play my liked songs in \(.applicationName)",
@@ -183,6 +225,10 @@ struct YingxiaShortcuts: AppShortcutsProvider {
             "Continue watching in \(.applicationName)",
             "Resume watching in \(.applicationName)",
         ], shortTitle: "Continue Watching", systemImageName: "play.circle")
+        AppShortcut(intent: ContinueReadingIntent(), phrases: [
+            "Continue reading in \(.applicationName)",
+            "Resume reading in \(.applicationName)",
+        ], shortTitle: "Continue Reading", systemImageName: "book")
     }
 }
 #endif

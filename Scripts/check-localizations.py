@@ -25,12 +25,13 @@ for language in languages:
     tables[language] = dict(rows)
 source = tables["en"]
 # Context-specific lookup keys intentionally differ from their visible English labels.
-english_labels = {"Filter Type": "Type", "Filter Genre": "Genre", "Catalog Series": "TV Shows",
+english_labels = {"Recently Read by Them": "Recently Read", "Episodes Watched": "Episodes",
+                  "Filter Type": "Type", "Filter Genre": "Genre", "Catalog Series": "TV Shows",
                   "Chinese Script": "Script", "Original Text": "Original", "Following Show": "Following",
                   "Following Calendar": "My Shows", "Episode %@ / %@": "Ep %@ of %@", "Unfollowed Show": "Unfollowed",
                   "New episodes show up in Following Calendar": "New episodes show up in My Shows",
                   "Pull request: merged": "Merged", "Pull request: easy": "Easy change",
-                  "Feedback status: closed": "Closed", "Feedback status: open": "Open",
+                  "On Sale Soon": "Coming Soon", "Feedback status: closed": "Closed", "Feedback status: open": "Open",
                   "Pro until %@": "Until %@", "Studio (Player Style)": "Studio"}
 for language, table in tables.items():
     assert table.keys() == source.keys(), f"Mismatched keys: {language}"

@@ -469,7 +469,7 @@ struct MusicView: View {
     }
 }
 
-/// Year, genre and language menus after the kind chips (#649), as many as the kind's results can be narrowed by.
+/// Year, genre, language and platform menus after the kind chips (#649), as many as the kind's results can be narrowed by.
 /// A menu names its choice once one is made; the cross clears them all.
 private struct MusicFilterMenus: View {
     let search: MusicSearchModel
@@ -481,6 +481,12 @@ private struct MusicFilterMenus: View {
             case .decade: menu("decade", L10n.text("Year"), filter.decade, MusicDecade.allCases, \.name) { $0.decade = $1 }
             case .genre: menu("genre", L10n.text("Genre"), filter.genre, MusicGenre.allCases, \.name) { $0.genre = $1 }
             case .language: menu("language", L10n.text("Language"), filter.language, MusicLanguage.allCases, \.name) { $0.language = $1 }
+            case .platform:
+                // Only the platforms that answered, and the one chosen, so that a search it has nothing for can leave it.
+                let offered = MusicPlatform.allCases.filter { search.platforms.contains($0) || $0 == filter.platform }
+                if offered.count > 1 || filter.platform != nil {
+                    menu("platform", L10n.text("Music Platforms"), filter.platform, offered, \.name) { $0.platform = $1 }
+                }
             }
         }
         if !filter.isEmpty, !MusicSearchFilter.facets(for: search.kind).isEmpty {
@@ -542,6 +548,10 @@ private struct MusicHome: View {
     @Environment(Store.self) private var store
     /// The Continue Playing card on screen (`lingers`).
     @State private var continuing: MusicResumePoint??
+    #if !os(tvOS)
+    @StoredSetting(MusicHomeSection.orderKey) private var sectionOrder = ""
+    @StoredSetting(MusicHomeSection.hiddenKey) private var hiddenSections = ""
+    #endif
     let source: MusicHomeSource
     let openSettings: () -> Void
 
@@ -582,24 +592,46 @@ private struct MusicHome: View {
         if let point = continuing ?? resumable, let track = point.queue.current {
             MusicContinueCard(point: point, track: track).padding(.bottom, 20).transition(ContinuousMotion.panelTransition)
         }
-        let playlists = store.playlists.playlists.count
         #if os(tvOS)
         // The iPhone's My Library places (#7951) as one row of tiles: liked songs, albums and artists, playlists (always:
         // the way to make the first one, #7711), podcasts (#7406), music videos, cached songs, servers and the folder.
         MusicLibraryShelf(items: MusicLibraryItem.current(store)).padding(.bottom, 20)
         // The newest MVs a music source lists, and nothing when none does.
         MusicVideoShelf().padding(.bottom, 20)
-        #else
-        // The library rows fold into one heading over a line of chips (#7951), so the page opens on music rather than a
-        // stack of rows. Podcasts and Music Videos sit inside, beside the playlists.
-        MusicLibraryGroup(items: MusicLibraryItem.current(store), startsOpen: playlists == 0)
-        #endif
         // What the most people on Yingxia played this week (#7893), whatever source the shelves below come from.
         MusicHotShelves()
-        #if !os(tvOS)
-        // The newest MVs a music source lists (#7952), with the shelves; Music Videos itself is in My Library.
-        MusicVideoShelf().padding(.bottom, MusicBrowseMetrics.sectionSpacing)
+        sourceShelves(browse, resumable)
+        recentlyPlayed(library)
+        #else
+        // In the viewer's own order, less the ones switched off (#9128).
+        ForEach(MusicHomeSection.shown(order: sectionOrder, hidden: hiddenSections)) { section in
+            switch section {
+            case .library:
+                // The library rows fold into one heading over a line of chips (#7951), so the page opens on music rather than
+                // a stack of rows. Podcasts and Music Videos sit inside, beside the playlists.
+                MusicLibraryGroup(items: MusicLibraryItem.current(store), startsOpen: store.playlists.playlists.isEmpty)
+            case .popular:
+                // What the most people on Yingxia played this week (#7893), whatever source the other shelves come from.
+                MusicHotShelves()
+            case .videos:
+                // The newest MVs a music source lists (#7952), with the shelves; Music Videos itself is in My Library.
+                MusicVideoShelf().padding(.bottom, MusicBrowseMetrics.sectionSpacing)
+            case .source:
+                sourceShelves(browse, resumable)
+            case .recent:
+                recentlyPlayed(library)
+            }
+        }
         #endif
+        if empty {
+            EmptyPage(symbol: "music.note", title: L10n.text("Search for a Song"),
+                      message: L10n.text("Type a song's name, or its name and the artist. Yingxia finds the recording and plays it from the best channel available, lossless first."),
+                      action: L10n.text("Music Settings"), actionSymbol: "slider.horizontal.3", perform: openSettings)
+                .frame(minHeight: 420)
+        }
+    }
+
+    @ViewBuilder private func sourceShelves(_ browse: MusicBrowseModel, _ resumable: MusicResumePoint?) -> some View {
         // The source the shelves come from, switched as Watch Now's is.
         MusicHomeSourceBar(source: source, model: browse)
             .lingers(resumable, in: $continuing)
@@ -617,6 +649,10 @@ private struct MusicHome: View {
         } else if browse.loading {
             ProgressView().frame(maxWidth: .infinity).padding(.vertical, 60)
         }
+        #if !os(tvOS)
+        // More sources' lists, once picked (#7816).
+        MusicHomeExtraShelves(chosen: source)
+        #endif
         if browse.incomplete && !browse.loading {
             Button { Task { await browse.load() } } label: {
                 Label(L10n.text("Some lists couldn't load. Try again."), systemImage: "arrow.clockwise")
@@ -631,6 +667,9 @@ private struct MusicHome: View {
             #endif
             .padding(.bottom, 20)
         }
+    }
+
+    @ViewBuilder private func recentlyPlayed(_ library: MusicLibrary) -> some View {
         if !library.history.isEmpty {
             // One stack, so clearing removes a single lazy item instead of the header, twenty rows and See All at
             // once, which could leave overlapping rows behind. Identity transition: no fade left over the shelves
@@ -673,11 +712,6 @@ private struct MusicHome: View {
             // A row taken out, or a song moving to the top as it starts, and the others make room.
             .animation(ContinuousMotion.rows, value: library.history.prefix(20).map(\.id))
             .transition(.identity)
-        } else if empty {
-            EmptyPage(symbol: "music.note", title: L10n.text("Search for a Song"),
-                      message: L10n.text("Type a song's name, or its name and the artist. Yingxia finds the recording and plays it from the best channel available, lossless first."),
-                      action: L10n.text("Music Settings"), actionSymbol: "slider.horizontal.3", perform: openSettings)
-                .frame(minHeight: 420)
         }
     }
 }
@@ -734,6 +768,10 @@ struct MusicTrackRow: View {
     /// just its album, as every row would otherwise start with the page's own name.
     var pageArtist: String?
     let action: () -> Void
+    #if os(iOS)
+    /// A finger is on `songTapArea`: the whole row dims, as when it is pressed elsewhere.
+    @State private var textPressed = false
+    #endif
 
     var body: some View {
         let picking = picker?.active == true
@@ -806,9 +844,8 @@ struct MusicTrackRow: View {
                     .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 #else
                 // The artist and the album open their pages; the rest of the row plays the song. Plain text while picking.
-                // On iOS a cover row's line sits 3 pt lower (#8114, #8661): the links keep their text-sized hit
-                // areas, but the dead ground between the title and them doubles, from 3 pt to 6, so a tap meant
-                // for the song is less likely to land on the artist. The cover is 48 pt and the two lines with
+                // On iOS a cover row's line sits 3 pt lower (#8114, #8661), so a tap meant for the song is less
+                // likely to land on the artist; `songTapArea` keeps the links to their own text. The cover is 48 pt and the two lines with
                 // the wider gap are 48, so the row is no taller. A numbered row's line names only the artist
                 // and its height is the text's, so it keeps its place.
                 MusicBylineLinks(track: track, inList: true, separator: " · ", showsArtist: !soloOnPage, showsAlbum: number == nil, linked: !picking)
@@ -816,6 +853,9 @@ struct MusicTrackRow: View {
                     .padding(.top, bylineTopPadding)
                 #endif
             }
+            #if os(iOS)
+            .background { if !picking { songTapArea } }
+            #endif
             Spacer(minLength: 8)
             ForEach(track.tags.sorted(), id: \.self) { tag in Pill(text: tag.name) }
             if current { MusicActivityMark() }
@@ -843,7 +883,24 @@ struct MusicTrackRow: View {
         }
         .padding(.vertical, number == nil ? 6 : 10)
         .contentShape(Rectangle())
+        #if os(iOS)
+        .opacity(textPressed ? 0.7 : 1)
+        #endif
     }
+
+    #if os(iOS)
+    /// Plays the song from anywhere around the two lines that isn't a link's own text (#9522). iOS stretches a small
+    /// button's touch area some 17 pt past its edges and prefers it to the row around it, so the lower half of the
+    /// title, and the blank beside it, opened the artist or the album. A control the finger is really on wins over a
+    /// stretched one, so this lies behind the lines, over the row's own margins too.
+    private var songTapArea: some View {
+        Button(action: action) { Color.clear.contentShape(Rectangle()) }
+            .buttonStyle(PressReport(pressed: $textPressed))
+            .padding(.horizontal, -8)
+            .padding(.vertical, number == nil ? -8 : -10)
+            .accessibilityHidden(true)
+    }
+    #endif
 
     /// The dead ground above the byline in a cover row on iOS (see the line itself); none elsewhere.
     private var bylineTopPadding: CGFloat {
@@ -880,11 +937,22 @@ struct MusicTrackRow: View {
     }
 }
 
+#if os(iOS)
+/// Draws nothing for a press itself, and tells the view around it.
+private struct PressReport: ButtonStyle {
+    @Binding var pressed: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.onChange(of: configuration.isPressed) { _, now in pressed = now }
+    }
+}
+#endif
+
 #if !os(tvOS)
 /// The heart at a song row's end (#3182, #5108): likes the song where it is listed, in charts, search results and every
 /// list, without opening its menu. Quiet until liked, then rose.
 struct MusicRowHeart: View {
     @Environment(Store.self) private var store
+    @State private var celebrating = false
     let track: MusicTrack
     /// Whether a song not liked shows its outline; a Mac table shows it only under the pointer.
     var revealed = true
@@ -898,11 +966,16 @@ struct MusicRowHeart: View {
 
     var body: some View {
         let on = store.favorites.contains(.music(track))
-        Button { store.favorites.toggle(.music(track)) } label: {
+        Button {
+            guard !celebrating else { return }
+            store.favorites.toggle(.music(track))
+            if !on { celebrating = true }
+        } label: {
             Image(systemName: on ? "heart.fill" : "heart")
                 .font(.system(size: size, weight: .medium))
                 .foregroundStyle(on ? AnyShapeStyle(Brand.rose) : AnyShapeStyle(.tertiary))
                 .contentTransition(.symbolEffect(.replace))
+                .modifier(HeartCelebration(running: $celebrating, subject: track.id, on: on, heartSize: size))
                 .opacity(on || revealed ? 1 : 0)
                 .frame(width: side, height: MusicRowHeart.height)
                 .contentShape(.rect)
@@ -1165,6 +1238,7 @@ struct MusicTrackAlbumView: View {
 /// Likes an album or playlist, or unlikes it: Liked Albums & Playlists on the Music page keeps them (#720).
 struct MusicCollectionLikeButton: View {
     @Environment(Store.self) private var store
+    @State private var celebrating = false
     let collection: MusicCollection
     /// Only the heart, for a row of round buttons, in a square this wide when given.
     var iconOnly = false
@@ -1172,9 +1246,18 @@ struct MusicCollectionLikeButton: View {
 
     var body: some View {
         let on = store.favorites.contains(collection)
-        Button { store.favorites.toggle(collection) } label: {
+        Button {
+            guard !celebrating else { return }
+            store.favorites.toggle(collection)
+            // A menu's row has no heart to spring.
+            if !on, iconOnly { celebrating = true }
+        } label: {
             let label = Label(L10n.text(on ? "Unlike" : "Like"), systemImage: on ? (iconOnly ? "heart.fill" : "heart.slash") : "heart")
-            if iconOnly { label.labelStyle(.iconOnly).frame(width: side, height: side) } else { label }
+            if iconOnly {
+                label.labelStyle(.iconOnly)
+                    .modifier(HeartCelebration(running: $celebrating, subject: collection.id, on: on, heartSize: 17))
+                    .frame(width: side, height: side)
+            } else { label }
         }
         .accessibilityLabel(on ? L10n.text("Remove %@ from favorites", collection.title) : L10n.text("Add %@ to favorites", collection.title))
     }

@@ -56,6 +56,13 @@ import Observation
     public static let exactKey = "searchExactTitles"
     /// When the current run began and how many sources were already done, for a time estimate.
     public private(set) var runStart: (date: Date, completed: Int)?
+    /// How long the search had run when the viewer left it, and what was done when it began: its clock goes on from there
+    /// on the way back rather than from 0:00 (#9168).
+    @ObservationIgnored private var elapsedBefore: (seconds: TimeInterval, completed: Int)?
+    /// Sources cut off mid-answer when the viewer left the search, longest-waiting first. They are asked again after the
+    /// ones not asked yet: asked first, a few slow ones took every place each time, and a search looked in on and left
+    /// again never got past them (#9168).
+    @ObservationIgnored private var cutOff: [String] = []
     private var generation = UUID()
     private(set) var task: Task<Void, Never>?
     /// Sources that started and answers that came in since the page last changed. They are applied together, at most
@@ -79,7 +86,7 @@ import Observation
 
     private let http: HTTPClient
     /// Every answer streams to disk as it arrives (#4932): first pages, so searching the same words again within
-    /// five minutes answers from there, and the cards that no longer fit the memory window (`payloadBudget`).
+    /// ten minutes answers from there, and the cards that no longer fit the memory window (`payloadBudget`).
     private let store: SearchResultStore?
     private let owner = UUID().uuidString
     /// This search's run in `store`.
@@ -258,6 +265,7 @@ import Observation
         batches = []; nextPage = [:]; pageFailures = [:]; loadingMore = false; runID = UUID()
         payloadBudget = SearchPayloadBudget(); diskBudget = .disk; spilled = [:]; diskCards = []; persisted = true
         resultLimitMessage = nil; omittedSources = []
+        cutOff = []; elapsedBefore = nil
     }
 
     public func stop() {
@@ -279,6 +287,12 @@ import Observation
         resultsVisible = false
         let unfinished = busy || suspended
         let wasStopped = stopped
+        if busy {
+            applyPending()
+            let running = activeSources.map(\.id)
+            cutOff = cutOff.filter { !running.contains($0) } + running
+            elapsedBefore = runStart.map { (Date().timeIntervalSince($0.date), $0.completed) }
+        }
         stop()
         stopped = wasStopped || unfinished
         suspended = unfinished
@@ -289,6 +303,8 @@ import Observation
         guard suspended else { return }
         suspended = false
         resume(config: config)
+        if busy, let elapsedBefore { runStart = (Date(timeIntervalSinceNow: -elapsedBefore.seconds), elapsedBefore.completed) }
+        elapsedBefore = nil
     }
 
     public func reset() {
@@ -307,13 +323,13 @@ import Observation
         return sites.filter { $0.id == chosen }
     }
 
-    /// The source chosen in an earlier search, for this one to show again. Only where the page shows that choice: with
-    /// the source chips (by source), or as the whole search (`restrictsKey`). By title has no chips, so a chip kept from
-    /// an earlier search, or from a build before By Title, narrowed the results to that one source with nothing on the
-    /// page to say so or undo it: hundreds of results counted, a few or none shown, or "Searching…" until that one
-    /// source answered (#5065, #5075, #5107).
+    /// The source chosen in an earlier search, for this one to show again: only as the whole search
+    /// (`restrictsKey`, #3307), where the viewer asked for that one source every time. A chip picked to look at one
+    /// source's results is for that search alone: carried into the next, it narrowed the new search to that source
+    /// whatever the scope said (#6874), and by title, which has no chips, hid every other source's results with
+    /// nothing on the page to say so or undo it (#5065, #5075, #5107).
     static func carriedChoice(_ defaults: UserDefaults = .standard) -> String? {
-        guard defaults.bool(forKey: bySourceKey) || defaults.bool(forKey: restrictsKey) else { return nil }
+        guard defaults.bool(forKey: restrictsKey) else { return nil }
         return defaults.string(forKey: sourceKey)
     }
 
@@ -334,6 +350,8 @@ import Observation
         excluded = hidden
         if busy && keyword == value { return }
         stop()
+        // The same words again (after changing where to search) are still the search the chip was picked in.
+        let picked = value == keyword ? selectedSource : nil
         keyword = value; draft = value; results = []; completed = 0
         clearPages()
         let eligible = Self.eligible(config.sites, jarURL: config.spiderURL, excluding: hidden)
@@ -341,7 +359,7 @@ import Observation
         paused = eligible.filter { SourceHealth.shared.paused($0, origin: config.origin, now: now) }
         let held = Set(paused.map(\.id))
         var sites = eligible.filter { !held.contains($0.id) }
-        let preferred = Self.carriedChoice()
+        let preferred = Self.carriedChoice() ?? picked
         selectedSource = sites.contains { $0.id == preferred } ? preferred : nil; scrollID = nil
         // #3307: with the chosen-source restriction on, the chosen source is the whole search and the others are
         // never asked, so a long list of them answers in the time of one. A chosen source that isn't in this
@@ -358,7 +376,7 @@ import Observation
         asking = Set(sites.map(\.key))
         rank = Dictionary(arrange(eligible, config: config, failing: failing(config)).enumerated().map { ($1.id, $0) }) { first, _ in first }
         total = sites.count
-        // The same words within five minutes: the answers come from disk, through the same memory window.
+        // The same words within ten minutes (#4226): the answers come from disk, through the same memory window.
         if let store, let hit = store.reusable(owner: owner, keyword: value, identity: identity),
            hit.answers.count == total, Set(hit.answers.map(\.source)) == asking {
             let byID = Dictionary(sites.map { ($0.id, $0) }) { first, _ in first }
@@ -433,6 +451,14 @@ import Observation
             .sorted { ($0.element.isBuiltIn ? 0 : 1, $0.offset) < ($1.element.isBuiltIn ? 0 : 1, $1.offset) }.map(\.element)
     }
 
+    /// `sites` with the ones in `cutOff` after the rest, in `cutOff`'s order.
+    nonisolated static func cutOffLast(_ sites: [Site], _ cutOff: [String]) -> [Site] {
+        guard !cutOff.isEmpty else { return sites }
+        let place = Dictionary(cutOff.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        return sites.filter { place[$0.id] == nil }
+            + sites.filter { place[$0.id] != nil }.sorted { place[$0.id]! < place[$1.id]! }
+    }
+
     private func run(_ sites: [Site], config: Subscription) {
         let token = generation
         let keyword = keyword
@@ -451,7 +477,7 @@ import Observation
             // The viewer's own order is asked as it is, top first.
             // Sources that keep failing go last, warm or not, so they never hold up the rest.
             let preferred = Self.askingOrder(arranged, warm: warm, ownOrder: self.order?.enabled == true)
-            let ordered = preferred.filter { !failing($0) } + preferred.filter(failing)
+            let ordered = Self.cutOffLast(preferred.filter { !failing($0) } + preferred.filter(failing), self.cutOff)
             guard self.generation == token else { return }
             self.waitingSources = ordered
             await GlobalSearch.search(sites: ordered, origin: config.origin, jarURL: config.spiderURL, query: keyword, http: self.http,
@@ -539,7 +565,7 @@ import Observation
         storeRun = store?.begin(owner: owner, keyword: keyword, identity: identity)
     }
 
-    /// A search every source answered, all of it on disk, answers the same words again for five minutes.
+    /// A search every source answered, all of it on disk, answers the same words again for ten minutes (#4226).
     private func cacheResults(_ keyword: String) {
         guard resultLimitMessage == nil, omittedSources.isEmpty, persisted, let storeRun else { return }
         store?.finish(run: storeRun)

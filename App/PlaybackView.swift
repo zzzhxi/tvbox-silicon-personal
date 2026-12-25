@@ -199,6 +199,8 @@ import CoreAudio
     /// The same TMDB match for the title's audience (App/WatchAudience.swift), whether or not Trakt is signed in; main
     /// profile only, like Trakt.
     @ObservationIgnored private var audiencePlayback: TraktPlayback?
+    /// The engine playing reached the video's end.
+    @ObservationIgnored private var engineEnded = false
     /// The Emby, Jellyfin or Plex item playing (#3658), which hears how far playback got, and the reports sent so far.
     @ObservationIgnored private var serverItem: MediaServerItem?
     @ObservationIgnored private var serverSession = MediaServerReportSession()
@@ -397,6 +399,8 @@ import CoreAudio
 
     /// Whether this video keeps skip times: one from a source, not a live channel or a lone address.
     var canSkip: Bool { skipScope != nil }
+    var skipEpisode: String? { historyContext.map(SkippedPart.episode(of:)) }
+    var skipFile: String? { historyContext.map { SkippedPart.file(of: $0) } }
     var skipPosition: Double { position }
     var skipDuration: Double { duration }
 
@@ -421,7 +425,7 @@ import CoreAudio
         updateSourceSkip(time: time, playing: playing)
         updateSkipNotice(time: time, duration: length)
         var pass = skipPass
-        guard let target = pass.target(time: time, duration: length, playing: playing, settings: skipSettings) else {
+        guard let target = pass.target(time: time, duration: length, playing: playing, settings: skipSettings, episode: skipEpisode) else {
             skipPass = pass
             return
         }
@@ -746,6 +750,14 @@ import CoreAudio
     private var playing: Channel?
     /// What plays now, its live room or plugin address already resolved: what a TV is sent (#749).
     var castChannel: Channel? { playing }
+    /// Whether the video comes through a server a plugin runs in this app, directly or behind the app's own reader.
+    func playsThroughPlugin() async -> Bool {
+        for url in [playing?.url, proxyOrigin].compactMap(\.self) {
+            if LoopbackPlaylist.isLoopback(url) { return true }
+            if let source = await CloudStreams.source(for: url), LoopbackPlaylist.isLoopback(source.url) { return true }
+        }
+        return false
+    }
     /// The episode plays from a download on this device, which no server or connection holds up.
     private var savedDownload = false
     private var automatic: URL?
@@ -1327,10 +1339,10 @@ import CoreAudio
         rescueAttempt.tried = true
         detachItem(); observation = nil; loading = true
         Diagnostics.shared.record(.warning, "player", "rescue trouble=\(trouble.rawValue) host=\(url.host() ?? "-") \(failure.map(Self.describe) ?? "-")")
-        let began = ContinuousClock.now
+        let began = ContinuousClock.now, live = isLive
         preparation = Task { [weak self] in
             var rescued: PlaybackRescue.Rescued?
-            do { rescued = try await PlaybackRescue.open(source, headers: channel.headers, trouble: trouble) }
+            do { rescued = try await PlaybackRescue.open(source, headers: channel.headers, trouble: trouble, live: live) }
             catch { if !Task.isCancelled { Diagnostics.shared.record(.warning, "player", "rescue declined host=\(source.host() ?? "-") \(Self.describe(error))") } }
             guard let self, self.generation == active, !Task.isCancelled else {
                 if let rescued { PlaybackRescue.stop(rescued.url) }
@@ -1353,7 +1365,7 @@ import CoreAudio
         guard let kind = LiveStreamKinds.expected(channel.url) else { return nil }
         let began = ContinuousClock.now
         do {
-            let rescued = try await PlaybackRescue.open(channel.url, headers: channel.headers, trouble: .ignoredRange, expecting: kind)
+            let rescued = try await PlaybackRescue.open(channel.url, headers: channel.headers, trouble: .ignoredRange, expecting: kind, live: true)
             guard generation == active, !Task.isCancelled else { PlaybackRescue.stop(rescued.url); return nil }
             rescueAttempt.tried = true; rescueAttempt.address = rescued.url; rescueAttempt.rung = rescued.rung
             rescueAttempt.origin = channel.url; rescueAttempt.trouble = .ignoredRange; rescueAttempt.began = began
@@ -2365,7 +2377,7 @@ import CoreAudio
             description = nil
         }
         if item.currentMediaSelection.selectedMediaOption(in: group) != option { mediaTracks.select(option, in: tracks) }
-        externalSubtitles.nativeChosen()
+        externalSubtitles.viewerChoseNative()
         SubtitleChoice.remember(description, for: subtitleScope, source: trackSource)
     }
 
@@ -2522,6 +2534,14 @@ import CoreAudio
     private var startsFromLivePlaylist = false
     /// The live channel whose lines `lines` are, for remembering the line the viewer chooses (`LiveLineMemory`).
     private var lineScope: String?
+    /// The lines in the playlists' order, and where each of `lines` is in it: the same order, unless the viewer sorts them
+    /// by response time (#5516). What is remembered for the channel is kept by the playlists' order, so a position saved
+    /// while they were sorted still means the same line once they aren't.
+    @ObservationIgnored private var playlistLines: [Channel] = []
+    private var lineOrder: [Int] = []
+    /// Where the line playing is in the playlists' order: a programme's replay is asked for by the channel's own lines,
+    /// each with an address of its own for it (`ProgramCatchup`).
+    var playlistLine: Int { lineOrder.indices.contains(line) ? lineOrder[line] : line }
     /// `lines` are a replay's (catch-up): they open in the playlist's order, never by measured speed (#8326 review).
     @ObservationIgnored private var linesOfReplay = false
     /// The line playing was picked by the viewer (`choose(line:)`), not opened by itself or reached by a fallback: a
@@ -2540,7 +2560,11 @@ import CoreAudio
         let all = startsFromLivePlaylist && !LiveCatalog.isRoom(channel.url)
             ? LiveLineIndex.shared.lines(for: channel, merging: LiveLineIndex.isOn, hidden: HiddenChannelLines().hidden(for: channel))
             : channel.lines
-        lines = all.count > 1 ? all : []
+        // Quickest first when the viewer asked for it (#5516), from what was measured already; a replay's stay as they are.
+        let sorts = channel.replay == nil && all.count > 1 && UserDefaults.standard.bool(forKey: LiveLineRanking.sortsKey)
+        playlistLines = all.count > 1 ? all : []
+        lineOrder = sorts ? LiveLineRanking.sortedIndices(all) { ChannelProbe.shared.cachedResult($0) } : Array(playlistLines.indices)
+        lines = lineOrder.map { playlistLines[$0] }
         // Start on the line the viewer last chose for this channel, when it is still one of its lines (#7325): a first
         // FLV line can buffer without a picture while a later HLS line plays. Kept by the channel, not by a line, as
         // merged lines from other playlists carry their own source; a replay starts on its first line.
@@ -2549,7 +2573,8 @@ import CoreAudio
         // measured (Check Lines, the response times), without asking anything new. A replay takes no part in that
         // choice: the speeds were measured on the live addresses, so it starts on its first line.
         linesOfReplay = channel.replay != nil; lineChosenByHand = false
-        let remembered = lineScope.flatMap { LiveLineMemory.startIndex(for: $0, lines: lines, defaults: skipDefaults) }
+        let remembered = lineScope.flatMap { LiveLineMemory.startIndex(for: $0, lines: playlistLines, defaults: skipDefaults) }
+            .flatMap { lineOrder.firstIndex(of: $0) }
         let start = LiveLineRanking.startIndex(remembered: remembered, lines: lines, replay: linesOfReplay,
                                                speed: { ChannelProbe.shared.cachedSpeed($0) })
         line = start; triedLines = [start]; slowLines = []
@@ -2563,7 +2588,7 @@ import CoreAudio
         Diagnostics.shared.record(.info, "player", "line \(index + 1)/\(lines.count) chosen")
         line = index; triedLines = [index]; slowLines = []; lineChosenByHand = true
         // Remember an explicit choice for next time (#7325); automatic fallbacks stay as they were.
-        if let lineScope { LiveLineMemory.remember(index, of: lines, scope: lineScope, defaults: skipDefaults); lineMemoryRevision += 1 }
+        if let lineScope { LiveLineMemory.remember(lineOrder[index], of: playlistLines, scope: lineScope, defaults: skipDefaults); lineMemoryRevision += 1 }
         open(lines[index])
     }
 
@@ -2598,7 +2623,7 @@ import CoreAudio
     /// replaced (`LiveLineMemory.remember`); a replay has no live scope and is left alone, and in Incognito nothing is saved.
     private func rememberLiveLine() {
         guard let lineScope, lines.count > 1, lines.indices.contains(line) else { return }
-        LiveLineMemory.remember(line, of: lines, scope: lineScope, source: .automatic, defaults: skipDefaults)
+        LiveLineMemory.remember(lineOrder[line], of: playlistLines, scope: lineScope, source: .automatic, defaults: skipDefaults)
         lineMemoryRevision += 1
     }
 
@@ -2623,7 +2648,7 @@ import CoreAudio
         // The lock keeps who chose the line: one the viewer picked is manual, one that opened by itself or a fallback
         // reached stays automatic, so unlocking it lets the next line that plays be remembered again.
         if locked {
-            LiveLineMemory.lock(line, of: lines, scope: lineScope, source: lineChosenByHand ? .manual : .automatic,
+            LiveLineMemory.lock(lineOrder[line], of: playlistLines, scope: lineScope, source: lineChosenByHand ? .manual : .automatic,
                                 defaults: skipDefaults)
         } else {
             LiveLineMemory.setLocked(false, for: lineScope, defaults: skipDefaults)
@@ -3749,6 +3774,10 @@ import CoreAudio
                 }
                 // A link that played and then was refused has usually expired: a fresh one plays on from here.
                 if self.renewRefusedLink(after: failure, refused: refused, channel: channel, generation: activeGeneration, otherwise: interrupted) { return }
+                // A live playlist that names a segment differently on each reload plays on through the proxy, which
+                // keeps the names (#9069). A room asks its platform instead (`retryLive`).
+                if self.isLive, LiveReopen.contradicted(failure),
+                   self.retryThroughProxy(after: failure, channel: channel, url: url, generation: activeGeneration, otherwise: { _ in interrupted() }) { return }
                 interrupted()
             }
         }
@@ -4014,6 +4043,10 @@ import CoreAudio
         return text
     }
     func stop() {
+        // An engine takes its position with it: where it was is saved and told first (#9433).
+        let engineWasPlaying = mpv != nil
+        // Not after its end, already saved as watched: the engine's last position can be a little before it.
+        if engineWasPlaying, !engineEnded { saveHistory(); scrobble(.closed) }
         stopMPV(); failedEngines = []
         replaySeek?.cancel(); replaySeek = nil
         replaySeekTarget = nil; replaySeekID = nil
@@ -4028,8 +4061,7 @@ import CoreAudio
             let seconds = item.currentTime().seconds
             Task { await BilibiliHeartbeat.shared.report(part, seconds: seconds, final: true) }
         }
-        saveHistory()
-        scrobble(.closed)
+        if !engineWasPlaying { saveHistory(); scrobble(.closed) }
         traktPlayback = nil; traktSession = TraktScrobbleSession(); audiencePlayback = nil
         serverItem = nil; serverSession = MediaServerReportSession()
         discardUpcoming()
@@ -4131,22 +4163,31 @@ import CoreAudio
         }
         reportToAudience(event, item: item)
         guard scrobblesToTrakt, Trakt.isAvailable, let playback = traktPlayback,
-              let item = item ?? self.item, item.status == .readyToPlay else { return }
-        let length = item.duration.seconds
-        // Before the resume seek lands, where it is going is where the viewer is.
-        let time = event == .ended ? length : (pendingResume ?? item.currentTime().seconds)
-        guard let progress = TraktScrobble.progress(position: time, duration: length),
+              let place = reportedPlace(ended: event == .ended, item: item),
+              let progress = TraktScrobble.progress(position: place.time, duration: place.length),
               let action = traktSession.next(event, progress: progress) else { return }
         TraktScrobbler.shared.report(action, playback, progress: progress)
+    }
+
+    /// Where playback is, for the reports above: the engine's own place while mpv or AetherEngine plays (they have no
+    /// AVPlayer item, and nothing they played was reported, #9433), else the item's.
+    private func reportedPlace(ended: Bool, item: AVPlayerItem?) -> (time: Double, length: Double)? {
+        if item == nil, let mpv {
+            // The engine says 0 until its first clock sample, also when it resumes in the middle.
+            guard mpv.started, mpv.duration > 0, ended || mpv.position > 0 else { return nil }
+            return (ended ? mpv.duration : mpv.position, mpv.duration)
+        }
+        guard let item = item ?? self.item, item.status == .readyToPlay else { return nil }
+        let length = item.duration.seconds
+        // Before the resume seek lands, where it is going is where the viewer is.
+        return (ended ? length : (pendingResume ?? item.currentTime().seconds), length)
     }
 
     /// Shares that the viewer watches this title, in its audience (App/WatchAudience.swift): at a pause, the end or
     /// closing (at most every two minutes while it plays on), once a little of it was watched.
     private func reportToAudience(_ event: TraktScrobbleSession.Event, item: AVPlayerItem? = nil) {
-        guard event != .playing, let playback = audiencePlayback, let item = item ?? self.item, item.status == .readyToPlay else { return }
-        let length = item.duration.seconds
-        let time = event == .ended ? length : (pendingResume ?? item.currentTime().seconds)
-        guard let progress = TraktScrobble.progress(position: time, duration: length) else { return }
+        guard event != .playing, let playback = audiencePlayback, let place = reportedPlace(ended: event == .ended, item: item),
+              let progress = TraktScrobble.progress(position: place.time, duration: place.length) else { return }
         WatchAudienceReporter.shared.report(playback, progress: progress, final: event != .paused)
     }
 
@@ -4167,11 +4208,8 @@ import CoreAudio
     /// and stopping, and every 10 seconds while it plays (`MediaServerReportSession`). Off the main thread, and not in
     /// Incognito (`MediaServerReporter`).
     private func reportToServer(_ event: MediaServerReportSession.Event, item: AVPlayerItem? = nil) {
-        guard let serverItem, let item = item ?? self.item, item.status == .readyToPlay else { return }
-        let length = item.duration.seconds
-        // Before the resume seek lands, where it is going is where the viewer is.
-        let time = event == .ended ? length : (pendingResume ?? item.currentTime().seconds)
-        guard let report = serverSession.next(event, position: time, duration: length, now: Date()) else { return }
+        guard let serverItem, let place = reportedPlace(ended: event == .ended, item: item),
+              let report = serverSession.next(event, position: place.time, duration: place.length, now: Date()) else { return }
         MediaServerReporter.shared.report(report, for: serverItem)
     }
 
@@ -4204,7 +4242,8 @@ import CoreAudio
         lastHistoryPosition = nil
         requestedResumePosition = channel.resumePosition
         pendingResume = channel.resumePosition.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
-        restoringPosition = false; restoredPosition = nil; checkingPicture = false; soughtAhead = nil; exactResume = false
+        restoringPosition = false; restoredPosition = nil; checkingPicture = false; soughtAhead = nil
+        exactResume = SeekTolerance.exactResume(scheme: channel.url.scheme)
         subtitleScope = Self.subtitleScope(for: channel)
         trackSource = channel.historyContext?.trackChoiceSource
         skipScope = channel.skipScope
@@ -5490,7 +5529,7 @@ extension PlaybackSession {
         let track = id.flatMap { id in mpv.subtitleTracks.first { $0.id == id } }
         guard id == nil || track != nil else { return }
         if mpv.selectedSubtitle != id { mpv.selectSubtitle(id) }
-        externalSubtitles.nativeChosen()
+        externalSubtitles.viewerChoseNative()
         SubtitleChoice.remember(track?.label, for: subtitleScope, source: trackSource)
     }
 
@@ -5611,7 +5650,7 @@ extension PlaybackSession {
                             engine: playback.engine)
             return true
         }
-        mpv = playback
+        mpv = playback; engineEnded = false
         // A reopen that must stay paused (an engine switch or a reconnect while paused) pauses the
         // engine it just started; a fresh start consumes nothing and plays.
         if recoveryPause.consumeStayPaused() { playback.pause(); paused = true } else { paused = false }
@@ -5675,12 +5714,13 @@ extension PlaybackSession {
         #endif
         playback.onEnd = { [weak self] in
             guard let self, self.generation == active else { return }
-            self.saveHistory(completed: true)
+            self.engineEnded = true
+            self.saveHistory(completed: true); self.scrobble(.ended)
             if SleepTimer.shared.endsWithItem { _ = SleepTimer.shared.itemEnded(); return }
             if self.sleepFadeRevision != nil { return }
             // Played to its end with items still to go: count it down, then move on as usual.
             _ = SleepTimer.shared.itemEnded()
-            if self.looping { self.restartSkipPass(); playback.seek(to: 0); playback.play() } else { self.onPlaybackEnded?() }
+            if self.looping { self.engineEnded = false; self.restartSkipPass(); playback.seek(to: 0); playback.play() } else { self.onPlaybackEnded?() }
         }
         playback.onFailure = { [weak self] message in
             guard let self, self.generation == active else { return }
@@ -5708,6 +5748,8 @@ extension PlaybackSession {
         sampler = Task { [weak self] in
             var tick = 0
             var history: [(date: Date, bytes: Int64)] = []
+            // Whether the engine was last reported as playing; nil before its first play.
+            var reported: Bool?
             while !Task.isCancelled {
                 guard let self, self.generation == active, let mpv = self.mpv else { return }
                 // A wait (a seek landing, the drive slowing) shows within a quarter second; the rest once a second.
@@ -5731,6 +5773,14 @@ extension PlaybackSession {
                     #endif
                 }
                 if tick % 20 == 0 { self.saveHistory() }
+                if mpv.started, mpv.duration > 0, mpv.position > 0 {
+                    let playing = !mpv.paused
+                    if playing != (reported ?? false) {
+                        reported = playing
+                        if !playing { self.saveHistory() }
+                        self.scrobble(playing ? .playing : .paused)
+                    } else if playing, tick % 4 == 0 { self.reportToServer(.tick) }
+                }
                 tick += 1
                 try? await Task.sleep(for: .milliseconds(250))
             }
@@ -5841,7 +5891,7 @@ extension PlaybackSession {
         recoveryPause.noteReconnect(currentlyPaused: paused, fromFailure: false, at: ProcessInfo.processInfo.systemUptime)
         let resume = currentSeconds
         let active = generation
-        Diagnostics.shared.record(.info, "player", "engine switched to=\(engine.rawValue) at=\(Int(resume))s")
+        Diagnostics.shared.record(.info, "player", "engine switched to=\(engine.rawValue) at=\(resume.isFinite ? Int(resume) : -1)s")
         stopMPV()
         failedEngines = []
         detachItem()

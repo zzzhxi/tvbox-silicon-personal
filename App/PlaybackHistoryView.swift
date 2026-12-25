@@ -9,6 +9,9 @@ struct PlaybackHistoryView: View {
     @State private var kind = HistoryKind.all
     @State private var managing = false
     @State private var selected = Set<String>()
+    #if !os(tvOS)
+    @StoredSetting(HistoryPosterSize.key) private var posterSize = HistoryPosterSize.medium
+    #endif
     #if os(iOS)
     @State private var selectionFrames: [String: CGRect] = [:]
     @State private var swipe: HistorySwipeSelection?
@@ -31,10 +34,12 @@ struct PlaybackHistoryView: View {
         visibleEntries.filter { kind.keeps($0, store: store) }
             .filter { query.isEmpty || $0.context.videoName.localizedCaseInsensitiveContains(query) || $0.context.sourceName.localizedCaseInsensitiveContains(query) }
     }
-    /// Whether the history holds both music and videos, so splitting them helps (#6933).
+    /// Whether the history holds more than one kind, so splitting them helps (#6933, #3059).
     private var showsKindFilter: Bool {
-        let music = visibleEntries.filter { HistoryKind.music.keeps($0, store: store) }.count
-        return music > 0 && music < visibleEntries.count
+        let kinds = [HistoryKind.videos, .music, .audiobooks].filter { kind in
+            visibleEntries.contains { kind.keeps($0, store: store) }
+        }
+        return kinds.count > 1
     }
 
     var body: some View {
@@ -78,6 +83,15 @@ struct PlaybackHistoryView: View {
         deletionSince = nil
     }
 
+    /// The poster grid at the chosen size (#6227); the TV keeps its one size.
+    private var columns: [GridItem] {
+        #if os(tvOS)
+        Layout.posterColumns
+        #else
+        [GridItem(.adaptive(minimum: posterSize.minimumWidth(standard: Layout.posterMin)), spacing: Layout.gridSpacing, alignment: .top)]
+        #endif
+    }
+
     private var content: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Layout.headerSpacing) {
@@ -86,7 +100,7 @@ struct PlaybackHistoryView: View {
                 }
                 if showsKindFilter { kindFilter }
                 header
-                LazyVGrid(columns: Layout.posterColumns, spacing: Layout.gridRowSpacing) {
+                LazyVGrid(columns: columns, spacing: Layout.gridRowSpacing) {
                     ForEach(entries) { entry in
                         HistoryCard(entry: entry, selection: managing ? selected.contains(entry.id) : nil, details: true,
                                     action: managing ? { tap(entry) } : nil)
@@ -190,7 +204,8 @@ struct PlaybackHistoryView: View {
 
     #if !os(tvOS)
     /// Opening this page quits the app on macOS 15 (#8851, #8874), since the version that gave the bar the sources' own
-    /// button, the only thing new in it. There the sources are in the More menu instead.
+    /// button, whose picture AppKit could not find there (`MenuIcon.toolbarImage`). There the sources are in the More
+    /// menu instead.
     private static let sourcesInMore: Bool = {
         #if os(macOS)
         if #available(macOS 26, *) { return false }
@@ -216,6 +231,8 @@ struct PlaybackHistoryView: View {
                         HistorySourceFilterMenu()
                         Divider()
                     }
+                    posterSizeMenu
+                    Divider()
                     recentClearButtons
                     Divider()
                     Button(L10n.text("Clear history"), menuIcon: "trash", role: .destructive) {
@@ -225,6 +242,21 @@ struct PlaybackHistoryView: View {
                 .historyDeleteConfirmation(isPresented: $confirmsDelete, perform: deleteChosen)
             }
         }
+    }
+
+    /// Large, Medium or Small posters (#6227).
+    private var posterSizeMenu: some View {
+        Picker(L10n.text("Poster Size"), menuIcon: "square.grid.3x3", selection: $posterSize) {
+            ForEach(HistoryPosterSize.allCases) { size in
+                switch size {
+                case .large: Text(L10n.text("Large")).tag(size)
+                case .medium: Text(L10n.text("Medium")).tag(size)
+                case .small: Text(L10n.text("Small")).tag(size)
+                }
+            }
+        }
+        .pickerStyle(.menu)
+        .accessibilityIdentifier("history.posterSize")
     }
 
     /// Select all and delete, floating over the grid while managing.
@@ -360,6 +392,13 @@ enum HistoryFormat {
     static func status(_ entry: PlaybackHistoryEntry) -> String {
         entry.isWatched ? L10n.text("Watched")
             : entry.completed ? L10n.text("Finished · Watch again") : L10n.text("Continue from %@", EpisodeSkipSettings.formatTime(entry.position))
+    }
+
+    /// The History page's line: how much of the episode was watched and how long it is, "16:18 / 46:00" (#4391); the
+    /// status when it is finished or its length isn't known.
+    static func watched(_ entry: PlaybackHistoryEntry) -> String {
+        guard !entry.isWatched, !entry.completed, entry.duration > 0 else { return status(entry) }
+        return EpisodeSkipSettings.formatTime(entry.position) + " / " + EpisodeSkipSettings.formatTime(entry.duration)
     }
 }
 
@@ -508,7 +547,7 @@ struct HistoryCard: View {
             // A listening source's episode resumes in the music player instead, with no page under it (#3407).
             if action == nil, WatchPage.applies(horizontalSizeClass, verticalSizeClass), let client = store.historyClient(entry),
                !store.resumesInMusicPlayer(entry, client: client) {
-                NavigationLink(value: Route { AnyView(VideoDetailView(video: entry.listVideo, client: client, resume: entry)) }) { cardLabel }
+                RouteLink { VideoDetailView(video: entry.listVideo, client: client, resume: entry) } label: { cardLabel }
                     .cardButton()
             } else {
                 resumeButton
@@ -612,13 +651,15 @@ struct HistoryCard: View {
                 #endif
                 .posterClip(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .opacity(selection == false ? 0.6 : 1)
+                .zoomCover(cornerRadius: 10)
             Text(cloudWork?.name ?? entry.context.displayVideoName).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
                 .cardCaption()
             if details {
                 Text("\(episodeLabel) · \(SourceLabel(entry.context.sourceName).text)")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1).cardCaption()
-                Text(HistoryFormat.status(entry)).font(.caption).monospacedDigit().foregroundStyle(.tertiary).lineLimit(1)
+                Text(HistoryFormat.watched(entry)).font(.caption).monospacedDigit().foregroundStyle(.tertiary).lineLimit(1)
                     .cardCaption()
+                    .accessibilityLabel(HistoryFormat.status(entry))
             } else {
                 // The poster already says how far; the line names the episode.
                 Text(episodeLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1).cardCaption()
@@ -661,7 +702,7 @@ struct WatchedMenuButtons: View {
     /// For an episode: it is the last on its line, so watching it finishes the title.
     var lastEpisode = false
     var body: some View {
-        if Incognito.shared.remembers {
+        if Incognito.remembers(.of(context)) {
             let entry = store.playbackHistory.entries.first { $0.id == context.id }
             let here = entry.map { $0.context.episodeID == context.episodeID && $0.context.episodeFlag == context.episodeFlag } ?? false
             let watched = wholeTitle ? entry?.isWatched == true : here && entry?.completed == true
@@ -802,33 +843,48 @@ struct HistorySourceFilterMenu: View {
                     .accessibilityIdentifier("history.source." + SourceLists.accessibilityID(source.id))
                 }
             } label: {
-                Label(L10n.text("Sources in History"), menuIcon: "line.3.horizontal.decrease").lineLimit(1)
+                Label(L10n.text("Sources in History"), toolbarIcon: "line.3.horizontal.decrease").lineLimit(1)
             }
             .accessibilityIdentifier("history.sources")
         }
     }
 }
 
-/// Which playback history entries the page shows: all, videos, or music (#6933).
+/// Which playback history entries the page shows: all, videos, music, or audiobooks (#6933, #3059).
 private enum HistoryKind: String, CaseIterable, Identifiable {
-    case all, videos, music
+    case all, videos, music, audiobooks
     var id: String { rawValue }
     var title: String {
         switch self {
         case .all: L10n.text("All")
         case .videos: L10n.text("Videos")
         case .music: L10n.text("Music")
+        case .audiobooks: L10n.text("Audiobooks")
         }
     }
 
-    /// Music is what resumes in the music player, as the history card decides it (#3407). An entry whose source is
-    /// gone is judged by the source's name.
+    /// Music is what resumes in the music player, as the history card decides it (#3407), but a
+    /// book being listened to is its own kind (#3059): it used to sit under Music, or under
+    /// Videos when its source's name said nothing about sound. An entry whose source is gone is
+    /// judged by the source's name.
     @MainActor func keeps(_ entry: PlaybackHistoryEntry, store: Store) -> Bool {
         switch self {
         case .all: return true
-        case .videos: return !Self.isMusic(entry, store: store)
-        case .music: return Self.isMusic(entry, store: store)
+        case .videos: return !Self.isMusic(entry, store: store) && !Self.isAudiobook(entry, store: store)
+        case .music: return Self.isMusic(entry, store: store) && !Self.isAudiobook(entry, store: store)
+        case .audiobooks: return Self.isAudiobook(entry, store: store)
         }
+    }
+
+    /// A Legado audiobook chapter, or a listening source whose name or spider class says book
+    /// rather than song.
+    @MainActor private static func isAudiobook(_ entry: PlaybackHistoryEntry, store: Store) -> Bool {
+        if NovelListening.isAudiobook(entry.context) { return true }
+        guard isMusic(entry, store: store) else { return false }
+        let name = entry.context.sourceName
+        let api = store.historyClient(entry)?.site.api.lowercased() ?? ""
+        return ["听书", "有声", "评书", "相声"].contains { name.contains($0) }
+            || ["tingshu", "audiobook"].contains { api.contains($0) }
     }
 
     @MainActor private static func isMusic(_ entry: PlaybackHistoryEntry, store: Store) -> Bool {

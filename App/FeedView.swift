@@ -13,6 +13,7 @@ struct FeedView: View {
     /// Which feeds the chips show: all, the ones whose last refresh failed, or the ones turned off.
     @State private var feedFilter: FeedFilter = .all
     @State private var adding = false
+    @State private var choosingFeed = false
     /// The older pages and categories of the script whose feed the page shows (`scriptFeed`).
     @State private var browser = FeedBrowser()
     @State private var categories: [TVCore.Category] = []
@@ -20,6 +21,12 @@ struct FeedView: View {
     @State private var category: String?
     @State private var search = FeedSearch()
     @State private var query = ""
+    /// Only the starred articles (#6881), until the page closes.
+    @State private var starredOnly = false
+    /// Starred Only's list has no older pages to ask a script for.
+    @State private var noPages = FeedBrowser()
+    /// The page lists the kept starred articles themselves, not the stars among a search's or a category's results.
+    private var showsStarred: Bool { starredOnly && !isSearching && category == nil }
 
     enum FeedFilter: String, CaseIterable, Identifiable {
         case all, failed, off
@@ -65,7 +72,7 @@ struct FeedView: View {
         }
     }
     private var scopedAddresses: Set<URL> { Set(scopedFeeds.map(\.address)) }
-    private var scopedUnread: Int { scopedFeeds.reduce(0) { $0 + ($1.unread ?? 0) } }
+    private var scopedUnread: Int { FeedFolders.unread(feeds: scopedFeeds) }
     /// The picker says when a filter is narrowing All Feeds, and counts only the feeds it keeps.
     private var allFeedsTitle: String {
         let base = activeFilter == .all ? L10n.text("All Feeds")
@@ -93,14 +100,19 @@ struct FeedView: View {
 
     /// The articles on screen: a search's, a category's, or the saved ones with the older pages after them.
     private var listed: [FeedArticle] {
-        if isSearching { return search.articles }
-        if category != nil { return browser.articles }
-        guard !browser.articles.isEmpty else { return shown }
-        let saved = Set(shown.map(\.id))
-        return shown + browser.articles.filter { !saved.contains($0.id) }
+        let all: [FeedArticle]
+        if showsStarred { all = store.starred.filter { selected == nil || $0.feed == selected } }
+        else if isSearching { all = search.articles }
+        else if category != nil { all = browser.articles }
+        else if browser.articles.isEmpty { all = shown }
+        else {
+            let saved = Set(shown.map(\.id))
+            all = shown + browser.articles.filter { !saved.contains($0.id) }
+        }
+        return all.filter { store.lists($0) && (!starredOnly || store.isStarred($0)) }
     }
-    private var pager: FeedBrowser { isSearching ? search.browser : browser }
-    private var isLoading: Bool { isSearching ? search.busy : category != nil ? browser.busy : store.loading }
+    private var pager: FeedBrowser { showsStarred ? noPages : isSearching ? search.browser : browser }
+    private var isLoading: Bool { showsStarred ? false : isSearching ? search.busy : category != nil ? browser.busy : store.loading }
 
     private func open(_ id: String?, filters: [String: String]? = nil) {
         guard let feed = scriptFeed else { return }
@@ -112,6 +124,7 @@ struct FeedView: View {
 
     /// The end of the list came on screen: the script's next page, or more of the saved articles.
     private func more() async {
+        if showsStarred { return }
         if isSearching { await search.more() }
         else if browser.hasMore { await browser.loadMore(excluding: category == nil ? Set(shown.map(\.id)) : []) }
         else if category == nil { await store.showMore() }
@@ -141,6 +154,12 @@ struct FeedView: View {
                         } else if list.isEmpty, let error = pager.error {
                             EmptyResults(symbol: "exclamationmark.triangle", title: L10n.text("Unable to load this source"), message: error,
                                          action: L10n.text("Try Again"), actionSymbol: "arrow.clockwise") { Task { await reload() } }
+                        } else if list.isEmpty, starredOnly, !isLoading {
+                            EmptyResults(symbol: "star", title: L10n.text("No Starred Articles"),
+                                         message: L10n.text("Star an article from its long-press menu, and it shows here. Turn off Starred Only in the More menu to see everything."))
+                        } else if list.isEmpty, store.unreadOnly, !isLoading {
+                            EmptyResults(symbol: "checkmark.circle", title: L10n.text("No Unread Articles"),
+                                         message: L10n.text("Everything here has been read. Turn off Unread Only in the More menu to see it all."))
                         } else if list.isEmpty, isSearching || category != nil {
                             EmptyResults(symbol: isSearching ? "magnifyingglass" : "doc.text", title: L10n.text("No Results"))
                         } else if list.isEmpty {
@@ -184,6 +203,7 @@ struct FeedView: View {
             }
         }
         .sheet(isPresented: $adding) { AddSourceSheet() }
+        .sheet(isPresented: $choosingFeed) { feedPickerPage.environment(appStore) }
         // Apple TV asks in the More menu instead: this page is pushed from Sources, and a dialog on a pushed page
         // hangs tvOS 27 (#272).
         .confirmationDialog(L10n.text("Remove “%@”", removing?.title ?? ""),
@@ -295,66 +315,52 @@ struct FeedView: View {
         .tvFocusSection()
     }
 
-    /// All Feeds first, then each feed with its unread count, a warning mark while its last
-    /// refresh failed, and Off while turned off. While a filter is on (from More, on All Feeds)
-    /// only the feeds it keeps are listed, so a failed feed is one pick away from Turn Off or
-    /// Remove. Feeds with an OPML folder are listed in a section per folder.
-    private var feedPicker: some View {
-        Menu {
-            Button { selected = nil } label: {
-                if selected == nil {
-                    Label(allFeedsTitle, menuIcon: "checkmark")
-                } else {
-                    Text(allFeedsTitle)
-                }
-            }
-            .accessibilityIdentifier("feed.all")
-            // Feeds imported from an OPML list sit under their folder's name (#6688), Ungrouped last.
-            ForEach(Array(feedGroups.enumerated()), id: \.offset) { _, group in
-                if let title = group.folder ?? (feedGroups.count > 1 ? L10n.text("Ungrouped") : nil) {
-                    Section(title) { ForEach(group.feeds) { feed in pickerRow(feed) } }
-                } else {
-                    ForEach(group.feeds) { feed in pickerRow(feed) }
-                }
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Text(selectedFeed.map(pickerTitle) ?? allFeedsTitle)
-                    .lineLimit(1)
-                Image(systemName: "chevron.down").imageScale(.small)
-            }
-        }
-        .controlButton()
-        .accessibilityIdentifier("feed.picker")
-    }
-
-    private func pickerRow(_ feed: FeedSubscription) -> some View {
-        Button { selected = feed.address } label: {
-            if selected == feed.address {
-                Label(pickerTitle(feed), menuIcon: "checkmark")
-            } else {
-                Text(pickerTitle(feed))
-            }
-        }
-        .accessibilityIdentifier("feed.picker." + feed.address.absoluteString)
-    }
-
-    /// The feeds the picker lists, grouped by their OPML folder in first-seen order, the
-    /// ungrouped last; one unlabelled group while no feed carries a folder.
-    private var feedGroups: [(folder: String?, feeds: [FeedSubscription])] {
+    /// Keep the original picker menu when the visible feeds have no OPML folder.
+    /// Only a grouped list needs a page whose folders can be folded.
+    @ViewBuilder private var feedPicker: some View {
         let shown = store.feeds.filter(activeFilter.shows)
-        guard shown.contains(where: { $0.folder != nil }) else { return [(nil, shown)] }
-        var order: [String] = []
-        var grouped: [String: [FeedSubscription]] = [:]
-        var ungrouped: [FeedSubscription] = []
-        for feed in shown {
-            guard let folder = feed.folder else { ungrouped.append(feed); continue }
-            if grouped[folder] == nil { order.append(folder) }
-            grouped[folder, default: []].append(feed)
+        if shown.contains(where: { $0.folder != nil }) {
+            #if os(tvOS)
+            // Pushed pages work on tvOS 27 where dialogs from a pushed page can hang (#272).
+            RouteLink { feedPickerPage } label: { feedPickerLabel }
+                .controlButton()
+                .accessibilityIdentifier("feed.picker")
+            #else
+            Button { choosingFeed = true } label: { feedPickerLabel }
+                .controlButton()
+                .accessibilityIdentifier("feed.picker")
+            #endif
+        } else {
+            Menu {
+                Button { selected = nil } label: {
+                    if selected == nil { Label(allFeedsTitle, menuIcon: "checkmark") }
+                    else { Text(allFeedsTitle) }
+                }
+                .accessibilityIdentifier("feed.all")
+                ForEach(shown) { feed in
+                    Button { selected = feed.address } label: {
+                        if selected == feed.address { Label(pickerTitle(feed), menuIcon: "checkmark") }
+                        else { Text(pickerTitle(feed)) }
+                    }
+                    .accessibilityIdentifier("feed.picker." + feed.address.absoluteString)
+                }
+            } label: { feedPickerLabel }
+            .controlButton()
+            .accessibilityIdentifier("feed.picker")
         }
-        var groups = order.map { (folder: String?.some($0), feeds: grouped[$0] ?? []) }
-        if !ungrouped.isEmpty { groups.append((nil, ungrouped)) }
-        return groups
+    }
+
+    private var feedPickerLabel: some View {
+        HStack(spacing: 6) {
+            Text(selectedFeed.map(pickerTitle) ?? allFeedsTitle)
+                .lineLimit(1)
+            Image(systemName: "chevron.down").imageScale(.small)
+        }
+    }
+
+    private var feedPickerPage: some View {
+        FeedPickerPage(selected: $selected, filter: activeFilter, profileID: appStore.profile.id,
+                       defaults: appStore.playbackDefaults)
     }
 
     private func pickerTitle(_ title: String, unread: Int) -> String {
@@ -362,10 +368,7 @@ struct FeedView: View {
     }
 
     private func pickerTitle(_ feed: FeedSubscription) -> String {
-        var title = pickerTitle(feed.title, unread: feed.unread ?? 0)
-        if feed.needsAttention { title += " ⚠" }
-        if !feed.isEnabled { title += " · " + L10n.text("Off") }
-        return title
+        FeedPickerPage.title(feed)
     }
 
     /// Refresh acts on what is picked: the filtered feeds on All Feeds, the one feed otherwise.
@@ -475,6 +478,26 @@ struct FeedView: View {
     /// feed first and then finding Remove here, which read as "can't delete" from All Feeds (#7608).
     private var moreMenu: some View {
         Menu {
+            Button { store.unreadOnly.toggle() } label: {
+                if store.unreadOnly {
+                    Label(L10n.text("Unread Only"), menuIcon: "checkmark")
+                } else {
+                    Label(L10n.text("Unread Only"), menuIcon: "circle")
+                }
+            }
+            .accessibilityIdentifier("feed.unreadOnly")
+            Button {
+                starredOnly.toggle()
+                if starredOnly { Task { await store.loadStarred() } }
+            } label: {
+                if starredOnly {
+                    Label(L10n.text("Starred Only"), menuIcon: "checkmark")
+                } else {
+                    Label(L10n.text("Starred Only"), menuIcon: "star")
+                }
+            }
+            .accessibilityIdentifier("feed.starredOnly")
+            Divider()
             if let feed = selectedFeed {
                 Button { store.markAllRead(in: feed.address, listed: browser.articles) } label: {
                     Label(L10n.text("Mark All as Read"), menuIcon: "checkmark.circle")
@@ -541,6 +564,138 @@ struct FeedView: View {
     }
 }
 
+/// The group controls affect only this picker, never the set of feeds read by All Feeds. Group headers
+/// show the aggregate count even while closed, including the feeds shown under the selected filter.
+private struct FeedPickerPage: View {
+    @Environment(Store.self) private var appStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var store = FeedStore.shared
+    @Binding var selected: URL?
+    let filter: FeedView.FeedFilter
+    let profileID: String
+    let defaults: UserDefaults
+    @State private var collapsed: [String] = []
+
+    private var groups: [FeedFolders.Group] {
+        FeedFolders.groups(feeds: store.feeds.filter(filter.shows))
+    }
+    private var allGroups: [FeedFolders.Group] {
+        FeedFolders.groups(feeds: store.feeds)
+    }
+    private var allFeedsTitle: String {
+        let base = filter == .all ? L10n.text("All Feeds") : L10n.text("All Feeds") + " · " + filter.title
+        let feeds = store.feeds.filter { filter == .all ? $0.isEnabled : filter.shows($0) }
+        let unread = FeedFolders.unread(feeds: feeds)
+        return unread > 0 ? "\(base) · \(unread)" : base
+    }
+
+    var body: some View {
+        let visible = groups
+        Group {
+            #if os(tvOS)
+            TVSettingsListPage(symbol: "dot.radiowaves.up.forward", title: L10n.text("RSS")) {
+                LazyVStack(alignment: .leading, spacing: 8) { rows(visible) }
+                    .frame(maxWidth: Layout.settingsWidth).frame(maxWidth: .infinity)
+            }
+            #else
+            MusicSheet(title: L10n.text("RSS"), symbol: "dot.radiowaves.up.forward") {
+                List { rows(visible) }
+                    .listStyle(.plain)
+            }
+            #endif
+        }
+        .onAppear {
+            if appStore.profile.id == profileID {
+                collapsed = FeedFolders.load(defaults: defaults, among: allGroups)
+            }
+        }
+    }
+
+    @ViewBuilder private func rows(_ groups: [FeedFolders.Group]) -> some View {
+        pickRow(nil, title: allFeedsTitle).accessibilityIdentifier("feed.all")
+        ForEach(groups) { group in
+            // A list without any OPML folders is unchanged: no extra level to open.
+            if group.folder == nil, groups.count == 1 {
+                ForEach(group.feeds) { feed in feedRow(feed) }
+            } else {
+                folderRow(group)
+                if !collapsed.contains(group.id) {
+                    ForEach(group.feeds) { feed in feedRow(feed, indented: true) }
+                }
+            }
+        }
+    }
+
+    private func folderRow(_ group: FeedFolders.Group) -> some View {
+        let closed = collapsed.contains(group.id)
+        let name = group.folder ?? L10n.text("Ungrouped")
+        let count = L10n.text("%lld unread", group.unread)
+        return Button {
+            // The sheet/route may still be closing during a profile switch; don't write on its behalf.
+            guard appStore.profile.id == profileID else { return }
+            withAnimation(.smooth) {
+                collapsed = FeedFolders.toggle(group.id, collapsed: collapsed, among: allGroups, defaults: defaults)
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: closed ? "chevron.right" : "chevron.down").imageScale(.small)
+                    .frame(width: 20)
+                Text(name).fontWeight(.semibold).lineLimit(2)
+                Spacer(minLength: 8)
+                Text(count).foregroundStyle(.secondary).monospacedDigit()
+            }
+            .contentShape(Rectangle())
+        }
+        #if os(tvOS)
+        .glassRow()
+        #else
+        .buttonStyle(.plain)
+        #endif
+        .accessibilityLabel(Text(name))
+        .accessibilityValue(Text(count + " · " + L10n.text(closed ? "Collapsed" : "Expanded")))
+        .accessibilityIdentifier("feed.folder." + group.id)
+    }
+
+    private func feedRow(_ feed: FeedSubscription, indented: Bool = false) -> some View {
+        pickRow(feed.address, title: Self.title(feed), indented: indented)
+            .accessibilityIdentifier("feed.picker." + feed.address.absoluteString)
+    }
+
+    private func pickRow(_ address: URL?, title: String, indented: Bool = false) -> some View {
+        Button {
+            guard appStore.profile.id == profileID,
+                  address == nil || store.feeds.contains(where: { $0.address == address }) else { return }
+            selected = address
+            dismiss()
+        } label: {
+            HStack(spacing: 10) {
+                Text(title).lineLimit(2)
+                Spacer(minLength: 8)
+                if selected == address {
+                    Image(systemName: "checkmark").foregroundStyle(Brand.accent)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.leading, indented ? 28 : 0)
+            .contentShape(Rectangle())
+        }
+        #if os(tvOS)
+        .glassRow()
+        #else
+        .buttonStyle(.plain)
+        #endif
+        .accessibilityAddTraits(selected == address ? .isSelected : [])
+    }
+
+    static func title(_ feed: FeedSubscription) -> String {
+        var title = feed.title
+        if let unread = feed.unread, unread > 0 { title += " · \(unread)" }
+        if feed.needsAttention { title += " ⚠" }
+        if !feed.isEnabled { title += " · " + L10n.text("Off") }
+        return title
+    }
+}
+
 /// The articles of a list, then its end: the next page loads as the last article comes on screen, as a video source's
 /// does; a page that failed waits for Try Again.
 private struct FeedArticleRows: View {
@@ -554,7 +709,7 @@ private struct FeedArticleRows: View {
         ForEach(articles) { article in
             let read = store.isRead(article)
             RouteLink { FeedReaderView(article: article, feedTitle: store.title(of: article.feed)) } label: {
-                ArticleRow(article: article, read: read, feedTitle: store.title(of: article.feed))
+                ArticleRow(article: article, read: read, starred: store.isStarred(article), feedTitle: store.title(of: article.feed))
             }
             .glassRow()
             .contextMenu {
@@ -563,6 +718,12 @@ private struct FeedArticleRows: View {
                 } label: {
                     Label(read ? L10n.text("Mark as Unread") : L10n.text("Mark as Read"),
                           menuIcon: read ? "circle" : "checkmark.circle")
+                }
+                Button {
+                    store.setStarred(!store.isStarred(article), article: article)
+                } label: {
+                    Label(store.isStarred(article) ? L10n.text("Unstar") : L10n.text("Star"),
+                          menuIcon: store.isStarred(article) ? "star.slash" : "star")
                 }
             }
             .accessibilityIdentifier("feed.article." + article.id)
@@ -633,6 +794,7 @@ private struct TVFeedSearchPage: View {
 private struct ArticleRow: View {
     let article: FeedArticle
     let read: Bool
+    var starred = false
     let feedTitle: String
     #if os(tvOS)
     private let titleSize: CGFloat = 30, metaSize: CGFloat = 24
@@ -662,6 +824,10 @@ private struct ArticleRow: View {
                 }
             }
             Spacer(minLength: 0)
+            if starred {
+                Image(systemName: "star.fill").foregroundStyle(.yellow)
+                    .accessibilityHidden(true)
+            }
         }
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -674,7 +840,7 @@ private struct ArticleRow: View {
         var parts = [feedTitle]
         if let author = article.item.author, !author.isEmpty { parts.append(author) }
         if let date = article.item.published ?? article.item.updated {
-            parts.append(date.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))
+            parts.append(date.formatted(.relative(presentation: .named, unitsStyle: .abbreviated).locale(L10n.locale)))
         }
         return parts.joined(separator: " · ")
     }

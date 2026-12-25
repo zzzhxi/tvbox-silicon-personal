@@ -1,5 +1,10 @@
+import os
 import SwiftUI
 import TVCore
+
+private enum FavoriteChannelShortcuts {
+    static let key = "live.showsFavoriteChannels"
+}
 
 struct LiveView: View {
     @Environment(Store.self) private var store
@@ -14,6 +19,7 @@ struct LiveView: View {
     @AppStorage("liveSearchHistory", store: Profiles.shared.currentDefaults) private var historyData = Data()
     /// Play Last Channel (#3985): Live TV opens on the channel watched last.
     @StoredSetting(LastLiveChannel.resumeKey) private var playsLastChannel = false
+    @StoredSetting(FavoriteChannelShortcuts.key) private var showsFavoriteChannels = false
     /// Play Last Channel ran when the tab first showed; coming back from a playlist or the player doesn't run it again.
     @State private var resumedOnAppear = false
     @State private var resuming = false
@@ -36,6 +42,9 @@ struct LiveView: View {
                                     query = item; remember(item); searchFocused = false
                                 }
                                 LiveSourceGrid(sources: sources, grouped: true)
+                                if showsFavoriteChannels, !store.visibleFavorites(.live).isEmpty {
+                                    favoriteChannels
+                                }
                                 #if os(tvOS)
                                 // No toolbar on Apple TV: the way to hide a platform or bring one back is where the list ends.
                                 RouteLink { LiveSourcesEditor(presented: false) } label: {
@@ -121,6 +130,22 @@ struct LiveView: View {
 }
 
 extension LiveView {
+    /// Only the current profile's existing favorites, using the same lineup as the Favorites page.
+    private var favoriteChannels: some View {
+        VStack(alignment: .leading, spacing: Layout.headerSpacing) {
+            SectionHeader(title: L10n.text("Favorite Channels"))
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: Layout.cardMin), spacing: 12)], spacing: 12) {
+                ForEach(store.visibleFavorites(.live)) { item in
+                    if case .live(let channel) = item {
+                        ChannelCard(channel: channel, shortcut: true) { store.watchFavorite($0) }
+                    }
+                }
+            }
+        }
+        .tvFocusSection()
+        .accessibilityIdentifier("live.favoriteChannels")
+    }
+
     /// Plays the channel watched last, from its playlist as it loads now, so Previous/Next Channel and the channel list
     /// work as if it had been picked there (#3985). Nothing when the switch is off, something already plays, the
     /// playlist is gone or hidden, or the playlist no longer lists the channel. A playlist that can't be loaded right now
@@ -1570,6 +1595,8 @@ private struct FavoriteCloudRow: View {
 struct ChannelLogo: View {
     let channel: Channel
     var size: CGFloat = 50
+    /// Shortcuts can show an already cached logo but never load an uncached one.
+    var cachedOnly = false
     private static let palette: [[Color]] = [
         [Brand.cyan, Color(red: 0.05, green: 0.36, blue: 0.75)], [Brand.indigo, Color(red: 0.20, green: 0.22, blue: 0.62)],
         [Brand.teal, Color(red: 0.04, green: 0.42, blue: 0.55)], [Color(red: 0.62, green: 0.50, blue: 1.0), Color(red: 0.32, green: 0.18, blue: 0.62)],
@@ -1579,15 +1606,25 @@ struct ChannelLogo: View {
         Self.palette[channel.name.unicodeScalars.reduce(0) { $0 &+ Int($1.value) } % Self.palette.count]
     }
     @State private var loaded: ChannelLogoArt?
+    @StoredSetting(ChannelLogoAddress.key) private var logoAddress = ""
+    /// The playlist's own logo, then, for a playlist's channel, where the viewer's logo address may have one (#6846).
+    private var addresses: [URL] {
+        let own = channel.logo.map { [$0] } ?? []
+        guard !logoAddress.isEmpty, !LiveCatalog.isRoom(channel.url) else { return own }
+        return own + ChannelLogoAddress.addresses(for: channel.name, typed: logoAddress)
+    }
     /// The loaded logo or, until it arrives, the one already decoded for this address, so a row made again draws it at once.
-    private var art: ChannelLogoArt? {
-        if let loaded, loaded.url == channel.logo { return loaded }
-        return channel.logo.flatMap(ChannelLogoArt.cached)
+    private func art(_ addresses: [URL]) -> ChannelLogoArt? {
+        if let loaded, addresses.contains(loaded.url) { return loaded }
+        return addresses.lazy.compactMap(ChannelLogoArt.cached).first
     }
     var body: some View {
         #if os(tvOS)
         let size: CGFloat = 72
         #endif
+        let addresses = self.addresses
+        let art = self.art(addresses)
+        let shown = art?.url
         ZStack {
             LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
             Text(String(channel.name.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased())
@@ -1599,12 +1636,55 @@ struct ChannelLogo: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
-        .task(id: channel.logo) {
-            guard let url = channel.logo, art == nil else { return }
-            loaded = await ChannelLogoArt.load(url)
+        .task(id: addresses) {
+            // A logo from further down the list shows meanwhile, but the ones before it are still tried: the playlist's
+            // own takes its place once it loads again.
+            guard !cachedOnly, shown != addresses.first else { return }
+            for url in addresses where !ChannelLogoArt.isMissing(url) {
+                if let found = ChannelLogoArt.cached(url) { loaded = found; return }
+                if let found = await ChannelLogoArt.load(url) { loaded = found; return }
+                guard !Task.isCancelled else { return }
+                // The playlist's own logo is asked for again on each visit, as before.
+                if url != channel.logo { ChannelLogoArt.setMissing(url) }
+            }
         }
     }
 }
+
+#if !os(tvOS)
+/// Settings › Live TV › Channel Logo Address (#6846): the address, typed in an alert as a playlist's guide address is.
+struct ChannelLogoAddressRow: View {
+    @StoredSetting(ChannelLogoAddress.key) private var address = ""
+    @State private var editing = false
+    @State private var text = ""
+
+    private var status: String {
+        if address.isEmpty { return L10n.text("Off") }
+        guard let template = ChannelLogoAddress.template(address) else { return L10n.text("The address needs http(s) and {name} in it.") }
+        return URL(string: template.replacingOccurrences(of: "{name}", with: "name"))?.host() ?? template
+    }
+
+    var body: some View {
+        Button { text = address; editing = true } label: {
+            FormLabel(symbol: "photo.fill", tint: .orange, title: L10n.text("Channel Logo Address"), subtitle: status)
+                .foregroundStyle(.primary)
+        }
+        .accessibilityIdentifier("settings.liveLogoAddress")
+        .alert(L10n.text("Channel Logo Address"), isPresented: $editing) {
+            TextField("https://…/{name}.png", text: $text)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .keyboardType(.URL)
+                #endif
+            Button(L10n.text("Save")) { address = text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            Button(L10n.text("Cancel"), role: .cancel) {}
+        } message: {
+            Text(L10n.text("For channels whose playlist gives no logo: an address with {name} where the channel's name goes. Leave it empty to look nothing up."))
+        }
+    }
+}
+#endif
 
 /// A channel's logo and the plate it sits on: light grey, or dark grey for a light logo with a transparent background,
 /// whose white lettering vanished on the light plate (#3643).
@@ -1616,6 +1696,12 @@ struct ChannelLogoArt {
 
     /// NSCache is safe from any thread; the tone is worked out once per logo.
     private nonisolated(unsafe) static let tones = NSCache<NSURL, NSNumber>()
+
+    /// Addresses that had no logo, and when they were asked: a logo address has none for many channels, and a list
+    /// would ask for them again each time a row comes on screen.
+    private static let missing = OSAllocatedUnfairLock(initialState: [URL: Date]())
+    static func isMissing(_ url: URL) -> Bool { missing.withLock { $0[url].map { Date().timeIntervalSince($0) < 600 } ?? false } }
+    static func setMissing(_ url: URL) { missing.withLock { $0[url] = Date() } }
 
     static func cached(_ url: URL) -> ChannelLogoArt? {
         guard let image = PosterPalette.cachedImage(url), let light = tones.object(forKey: url as NSURL) else { return nil }
@@ -1638,6 +1724,8 @@ struct ChannelCard: View {
     let channel: Channel
     /// Whether the card shows if the channel is on the air: the Favorites page does, where a room can be off.
     var showsStatus = false
+    /// The live home shortcuts are a local list, without background response, guide or preview requests.
+    var shortcut = false
     /// How the card plays its channel, when it is one of a list to switch through (#1010).
     var play: ((Channel) -> Void)? = nil
     var body: some View {
@@ -1648,28 +1736,34 @@ struct ChannelCard: View {
                 if let play { play(channel) } else { store.playing = channel }
             } label: {
                 HStack(spacing: 14) {
-                    ChannelLogo(channel: channel)
+                    ChannelLogo(channel: channel, cachedOnly: shortcut)
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 8) {
                             Text(channel.displayName).font(.headline).foregroundStyle(.primary).lineLimit(1)
                             // How quickly it answers, with Response Times on (#3843).
-                            ChannelResponseBadge(channel: channel).font(.caption2).foregroundStyle(.secondary)
+                            if !shortcut { ChannelResponseBadge(channel: channel).font(.caption2).foregroundStyle(.secondary) }
                         }
                         HStack(spacing: 0) {
                             // On the air or not, for a live room on the Favorites page.
-                            if showsStatus, LiveStatusProbe.probes(channel) { LiveStatusBadge(channel: channel) }
-                            // What's on now, when the playlist has a guide (#802).
-                            NowOnText(channel: channel, otherwise: channel.displayGroup).lineLimit(1)
+                            if shortcut {
+                                Text(channel.displayGroup).lineLimit(1)
+                            } else {
+                                if showsStatus, LiveStatusProbe.probes(channel) { LiveStatusBadge(channel: channel) }
+                                // What's on now, when the playlist has a guide (#802).
+                                NowOnText(channel: channel, otherwise: channel.displayGroup).lineLimit(1)
+                            }
                         }
                         .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
                 }.contentShape(Rectangle())
             }.rowCardButton()
-            ProgrammeCatchupButton(channel: channel) { replay in
-                if let play { play(replay) } else { store.playing = replay }
+            if !shortcut {
+                ProgrammeCatchupButton(channel: channel) { replay in
+                    if let play { play(replay) } else { store.playing = replay }
+                }
+                .labelStyle(.iconOnly).buttonStyle(.plain).frame(width: 44, height: 44)
             }
-            .labelStyle(.iconOnly).buttonStyle(.plain).frame(width: 44, height: 44)
             Button { if drag?.active != true { store.toggleFavorite(channel) } } label: {
                 Image(systemName: favorite ? "heart.fill" : "heart")
                     .font(.title3).foregroundStyle(favorite ? Brand.rose : .secondary)
@@ -1683,7 +1777,7 @@ struct ChannelCard: View {
         .contentPanel()
         #if os(iOS)
         // Not in a strip that reorders by dragging: there a long press starts a drag.
-        .modifier(ChannelPreviewMenu(channel: channel, enabled: drag == nil) {
+        .modifier(ChannelPreviewMenu(channel: channel, enabled: drag == nil && !shortcut) {
             if let play { play(channel) } else { store.playing = channel }
         })
         #elseif os(macOS)
@@ -1702,12 +1796,19 @@ struct ChannelCard: View {
 struct LiveSourcesEditor: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @StoredSetting(FavoriteChannelShortcuts.key) private var showsFavoriteChannels = false
     /// False when the page is pushed, as from the Sources tab: a NavigationStack of its own inside a pushed page drew
     /// only a yellow warning sign, and the tab's stack then pushed blank pages until the app was quit (#3689). Pushed,
     /// it leaves Done out too, as Back takes the viewer out. No default, so every caller says which it is.
     private let presented: Bool
     init(presented: Bool) { self.presented = presented }
     @State private var removing: SubscriptionEntry?
+    #if !os(tvOS)
+    /// A playlist added as its own subscription being renamed here (#7947), and the name being typed. Not on Apple TV, whose
+    /// pushed pages hang with an alert: Settings › Subscriptions renames it there.
+    @State private var renaming: SubscriptionEntry?
+    @State private var renameDraft = ""
+    #endif
     /// The page this is to `ImportConflictDialog`: a question about a picked file's name shows here only (#1682).
     @State private var conflictPresenter = UUID()
     /// Groups folded away in the Hide or Show Live TV list, by section id, like Hide or Show Sources (#5568).
@@ -1736,6 +1837,10 @@ struct LiveSourcesEditor: View {
         #if os(tvOS)
         TVSettingsSubpage(symbol: "eye.slash", title: L10n.text("Hide or Show Live TV"),
                           subtitle: L10n.text("Ticked platforms and playlists show in Live TV and Watch Now.")) {
+            TVSettingsSection(title: L10n.text("Live TV")) {
+                TVSettingsToggle(title: L10n.text("Favorite Channels"), isOn: $showsFavoriteChannels)
+                    .accessibilityIdentifier("live.edit.favoriteChannels")
+            }
             ForEach(sections, id: \.id) { section in
                 TVSettingsSection(title: section.title) {
                     ForEach(section.sources) { source in
@@ -1784,6 +1889,10 @@ struct LiveSourcesEditor: View {
             } footer: {
                 Text(L10n.text("Built-in platforms and a subscription's playlists can't be deleted, only hidden. A playlist added as its own subscription can be removed here."))
             }
+            Section(L10n.text("Live TV")) {
+                Toggle(L10n.text("Favorite Channels"), isOn: $showsFavoriteChannels)
+                    .accessibilityIdentifier("live.edit.favoriteChannels")
+            }
             ForEach(sections, id: \.id) { section in
                 let hidden = section.sources.filter { !shown($0) }
                 let folded = collapsed.contains(section.id)
@@ -1829,6 +1938,7 @@ struct LiveSourcesEditor: View {
             }
         }
         .confirmationDialog(removeTitle, isPresented: removingShown, titleVisibility: .visible) { removeActions } message: { removeMessage }
+        .background { renameAlert }
         .copyingFileImporter(isPresented: $choosesFile, allowedContentTypes: SubscriptionFile.types, allowsMultipleSelection: true) { result in
             store.importConflicts.start(conflictPresenter) { await store.importSubscriptionFiles(result, presenter: conflictPresenter) }
         }
@@ -1847,6 +1957,15 @@ struct LiveSourcesEditor: View {
     private var removeMessage: some View { Text(L10n.text("It was added as a subscription of its own, so the subscription is removed too.")) }
 
     #if !os(tvOS)
+    /// Renaming writes the subscription's name, as its settings page does; empty brings back its own title.
+    private var renameAlert: some View {
+        Color.clear.alert(L10n.text("Rename"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField(L10n.text("Name"), text: $renameDraft)
+            Button(L10n.text("Cancel"), role: .cancel) {}
+            Button(L10n.text("Rename")) { if let renaming { store.renameSubscription(renaming, to: renameDraft) } }
+        }
+    }
+
     private func row(_ source: LiveSource) -> some View {
         let isShown = shown(source)
         let entry = store.playlistSubscription(source)
@@ -1876,6 +1995,7 @@ struct LiveSourcesEditor: View {
         }
         .contextMenu {
             if let entry {
+                Button { renaming = entry; renameDraft = entry.name } label: { Label(L10n.text("Rename"), menuIcon: "pencil") }
                 Button(role: .destructive) { removing = entry } label: { Label(L10n.text("Remove Playlist"), menuIcon: "trash") }
             }
         }

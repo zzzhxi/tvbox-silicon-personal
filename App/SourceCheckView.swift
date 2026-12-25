@@ -1,5 +1,8 @@
 import SwiftUI
 import TVCore
+#if os(iOS)
+import UIKit
+#endif
 
 /// How long a source has to answer Check Sources (#5793). Twenty seconds is the deadline a check has always had; on a
 /// subscription of a hundred plugins a check runs for minutes, so a shorter one finds the dead sources sooner, and a
@@ -27,20 +30,67 @@ extension Store {
         guard let config = subscription else { return }
         let sites = (only ?? orderedSites(config)).filter { !$0.isCloudFiles }
         sourceCheck.start(sites, origin: config.origin, deadline: SourceCheckDeadline.current, probe: Self.sourceProbe(config))
+        keepCheckRunningInBackground()
     }
+
+    /// The sources the viewer hid, less the Cloud Files drives a check leaves out.
+    var hiddenCheckableSources: [Site] {
+        guard let config = subscription else { return [] }
+        return config.sites.filter { !$0.isCloudFiles && hiddenSources.contains($0, origin: config.origin) }
+    }
+
+    /// Check Hidden Sources (#4580): the usual check leaves them out, so one that works again was never found. Asked for
+    /// on its own, so hundreds of hidden sources don't slow the usual check.
+    func checkHiddenSources() {
+        let hidden = hiddenCheckableSources
+        if !hidden.isEmpty { checkSources(hidden) }
+    }
+
+    /// A check of a hundred sources runs for minutes; leaving the app suspended it where it stood, and the requests cut
+    /// off counted as failures (#4705). iOS gives about half a minute more: the check goes on for that long, then waits,
+    /// and asks the rest once the app is back.
+    private func keepCheckRunningInBackground() {
+        #if os(iOS)
+        guard sourceCheck.running else { return }
+        let lease = SourceCheckLease()
+        lease.begin { [weak self] in self?.pauseSourceCheck() }
+        Task { [weak self] in
+            while let check = self?.sourceCheck, check.running, !check.paused { try? await Task.sleep(for: .seconds(1)) }
+            lease.end()
+        }
+        #endif
+    }
+
+    #if os(iOS)
+    private func pauseSourceCheck() {
+        guard sourceCheck.running, !sourceCheck.paused else { return }
+        sourceCheck.pause()
+        Task { [weak self] in
+            if UIApplication.shared.applicationState != .active {
+                for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification).map({ _ in }) { break }
+            }
+            // Stopped, started again or in another profile meanwhile: there is nothing to go on with.
+            guard let self, self.sourceCheck.paused else { return }
+            guard let config = self.subscription else { self.sourceCheck.stop(); return }
+            self.sourceCheck.resume(probe: Self.sourceProbe(config, timeout: self.sourceCheck.deadline ?? SourceCheckDeadline.current))
+            self.keepCheckRunningInBackground()
+        }
+    }
+    #endif
 
     /// Check These Again (#4418): asks only the sources the check listed as not responding, hidden ones too, since
     /// many are only briefly down. The others keep their answers; a source that answers now moves to Response Times.
     func recheckFailingSources() {
         guard let config = subscription else { return }
         sourceCheck.recheck(sourceCheck.failing, deadline: SourceCheckDeadline.current, probe: Self.sourceProbe(config))
+        keepCheckRunningInBackground()
     }
 
     /// One source's home page against the check's deadline.
-    private static func sourceProbe(_ config: Subscription) -> @Sendable (Site) async -> SourceCheck.Outcome {
+    private static func sourceProbe(_ config: Subscription,
+                                    timeout: Int = SourceCheckDeadline.current) -> @Sendable (Site) async -> SourceCheck.Outcome {
         let origin = config.origin, jarURL = config.spiderURL
         // Read once, as the check starts: a check under way keeps its deadline when the choice changes.
-        let timeout = SourceCheckDeadline.current
         SourceCheckDeadline.inUse = timeout
         return { site in
             let client = CatalogClient(site: site, origin: origin, jarURL: jarURL)
@@ -63,6 +113,24 @@ extension Store {
         return failing == 0 ? L10n.text("All responding") : L10n.text("%lld not responding", failing)
     }
 }
+
+#if os(iOS)
+/// The background time a check has once the app is left; handed back when the check ends or the system asks.
+@MainActor private final class SourceCheckLease {
+    private var identifier = UIBackgroundTaskIdentifier.invalid
+    func begin(expired: @escaping @MainActor () -> Void) {
+        identifier = UIApplication.shared.beginBackgroundTask(withName: "Check Sources") { [weak self] in
+            Task { @MainActor [weak self] in expired(); self?.end() }
+        }
+    }
+    func end() {
+        guard identifier != .invalid else { return }
+        let finished = identifier
+        identifier = .invalid
+        UIApplication.shared.endBackgroundTask(finished)
+    }
+}
+#endif
 
 /// Sources › Manage › Check Sources (#3626): asks every source for its home page, a few at a time, then lists the ones
 /// that failed or didn't answer in time. Hiding them is the viewer's choice, one at a time or all at once; a hidden
@@ -108,6 +176,12 @@ struct SourceCheckView: View {
             #endif
     }
 
+    /// The other checks show only when there is something for them to ask.
+    private var checksBooks: Bool { !NovelStore.shared.sources.isEmpty }
+    private var checksComics: Bool { !MangaStore.shared.sources.isEmpty }
+    private var checksLive: Bool { !store.checkablePlaylists.isEmpty }
+    private var checksMusic: Bool { !store.lxSources.isEmpty }
+
     /// The row that was hidden moves to the bottom immediately. Keep the next actionable decision on screen
     /// instead of following that row down the hidden tail (#8430).
     @ViewBuilder
@@ -132,6 +206,9 @@ struct SourceCheckView: View {
     @ViewBuilder
     private func page(check: SourceCheck, failing: [Site], shown: [Site]) -> some View {
         let againRunning = check.running && check.rechecking
+        let hiddenSites = store.hiddenCheckableSources
+        // Hidden ones that answered, to bring back all at once (#4580); nothing is shown again by itself.
+        let working = check.responding.map(\.site).filter { isHidden($0) }
         #if os(tvOS)
         TVSettingsSubpage(symbol: "checkmark.circle", title: L10n.text("Check Sources")) {
             TVSettingsSection(footer: Self.note) {
@@ -142,6 +219,31 @@ struct SourceCheckView: View {
                 }
                 TVSettingsAction(title: runTitle(check), action: toggle)
                     .accessibilityIdentifier("sourceCheck.run")
+                if !hiddenSites.isEmpty {
+                    TVSettingsAction(title: L10n.text("Check Hidden Sources"), value: "\(hiddenSites.count)") { store.checkHiddenSources() }
+                        .disabled(check.running)
+                        .accessibilityIdentifier("sourceCheck.checkHidden")
+                }
+            }
+            // The other kinds' checks, one tap away instead of buried in their own pages (#9235).
+            if checksBooks || checksComics || checksLive || checksMusic {
+                TVSettingsSection(title: L10n.text("Other Source Checks")) {
+                    if checksBooks {
+                        TVSettingsLink(title: L10n.text("Check Book Sources"),
+                                       value: NovelSourceCheck.shared.summary(NovelStore.shared.sources)) { NovelSourceCheckView() }
+                    }
+                    if checksComics {
+                        TVSettingsLink(title: L10n.text("Check Comic Sources"),
+                                       value: MangaSourceCheck.shared.summary(MangaStore.shared.sources)) { MangaSourceCheckView() }
+                    }
+                    if checksLive {
+                        TVSettingsLink(title: L10n.text("Check Live Sources"), value: store.liveSourceCheckSummary) { LiveSourceCheckView() }
+                    }
+                    if checksMusic {
+                        TVSettingsLink(title: L10n.text("Check Music Sources"),
+                                       value: MusicSourceCheck.shared.summary(store.lxSources)) { MusicSourceCheckView() }
+                    }
+                }
             }
             if !failing.isEmpty {
                 TVSettingsSection(title: L10n.text("Not Responding")) {
@@ -171,6 +273,11 @@ struct SourceCheckView: View {
             }
             if !check.responding.isEmpty {
                 TVSettingsSection(title: L10n.text("Response Times")) {
+                    if !working.isEmpty {
+                        TVSettingsAction(title: L10n.text("Unhide"), value: "\(working.count)") { setHidden(working, false) }
+                            .disabled(check.running)
+                            .accessibilityIdentifier("sourceCheck.unhideAll")
+                    }
                     ForEach(check.responding) { response in
                         TVSettingsRowLabel(title: response.site.name, value: responseTime(response.seconds))
                     }
@@ -184,6 +291,11 @@ struct SourceCheckView: View {
                                     done: check.done, total: check.total, running: check.running)
                 SettingsActionRow(symbol: check.running ? "stop.circle" : "arrow.clockwise", title: runTitle(check), action: toggle)
                     .accessibilityIdentifier("sourceCheck.run")
+                if !hiddenSites.isEmpty {
+                    SettingsActionRow(symbol: "eye", title: L10n.text("Check Hidden Sources") + " (\(hiddenSites.count))") { store.checkHiddenSources() }
+                        .disabled(check.running)
+                        .accessibilityIdentifier("sourceCheck.checkHidden")
+                }
                 // #5793: over a hundred sources, the twenty seconds each failing one waits adds up; a check under way
                 // keeps the deadline it started with, so this counts from the next one.
                 Picker(selection: $deadline) {
@@ -194,6 +306,39 @@ struct SourceCheckView: View {
                 .pickerStyle(.menu)
                 .accessibilityIdentifier("sourceCheck.deadline")
             } footer: { Text(Self.note) }
+            // The other kinds' checks, one tap away instead of buried in their own pages (#9235).
+            if checksBooks || checksComics || checksLive || checksMusic {
+                Section {
+                    if checksBooks {
+                        RouteLink { NovelSourceCheckView() } label: {
+                            FormLabel(symbol: "text.book.closed.fill", tint: .green, title: L10n.text("Check Book Sources"),
+                                      subtitle: NovelSourceCheck.shared.summary(NovelStore.shared.sources))
+                        }
+                        .accessibilityIdentifier("sourceCheck.books")
+                    }
+                    if checksComics {
+                        RouteLink { MangaSourceCheckView() } label: {
+                            FormLabel(symbol: "checklist", tint: .purple, title: L10n.text("Check Comic Sources"),
+                                      subtitle: MangaSourceCheck.shared.summary(MangaStore.shared.sources))
+                        }
+                        .accessibilityIdentifier("sourceCheck.comics")
+                    }
+                    if checksLive {
+                        RouteLink { LiveSourceCheckView() } label: {
+                            FormLabel(symbol: "dot.radiowaves.left.and.right", tint: .red, title: L10n.text("Check Live Sources"),
+                                      subtitle: store.liveSourceCheckSummary)
+                        }
+                        .accessibilityIdentifier("sourceCheck.live")
+                    }
+                    if checksMusic {
+                        RouteLink { MusicSourceCheckView() } label: {
+                            FormLabel(symbol: "music.note", tint: .pink, title: L10n.text("Check Music Sources"),
+                                      subtitle: MusicSourceCheck.shared.summary(store.lxSources))
+                        }
+                        .accessibilityIdentifier("sourceCheck.music")
+                    }
+                } header: { Text(L10n.text("Other Source Checks")) }
+            }
             if !failing.isEmpty {
                 Section {
                     SettingsActionRow(symbol: "arrow.clockwise", title: L10n.text(againRunning ? "Checking…" : "Check These Again"),
@@ -208,6 +353,11 @@ struct SourceCheckView: View {
             }
             if !check.responding.isEmpty {
                 Section {
+                    if !working.isEmpty {
+                        SettingsActionRow(symbol: "eye", title: L10n.text("Unhide") + " (\(working.count))") { setHidden(working, false) }
+                            .disabled(check.running)
+                            .accessibilityIdentifier("sourceCheck.unhideAll")
+                    }
                     ForEach(check.responding) { response in
                         HStack(spacing: 12) {
                             Text(response.site.name).lineLimit(1)
@@ -260,7 +410,7 @@ struct SourceCheckView: View {
         }
         guard let date = check.finishedAt else { return L10n.text("Not checked yet") }
         if let partial = check.partialStatus { return partial }
-        return L10n.text("Last checked %@", date.formatted(date: .omitted, time: .shortened))
+        return L10n.text("Last checked %@", date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: L10n.locale)))
     }
 
     private func counts(_ check: SourceCheck) -> String {
@@ -347,5 +497,128 @@ private extension SourceCheck {
         guard stopped || unchecked > 0 else { return nil }
         let count = L10n.text("%lld not checked", unchecked)
         return stopped ? L10n.text("Stopped.") + " " + count : count
+    }
+}
+
+extension MusicSourceCheck {
+    /// The row's value: the check under way, or what the latest found.
+    func summary(_ sources: [LXSource]) -> String {
+        if running { return L10n.text("Checking %lld of %lld", done, total) }
+        guard finishedAt != nil else { return L10n.text("Find sources that stopped working") }
+        let failing = failing(in: sources).count, unchecked = unchecked(in: sources).count
+        if failing > 0 { return L10n.text("%lld not responding", failing) }
+        // Offline or out of requests, a check can end knowing nothing: that is no "All responding".
+        if unchecked == sources.count { return L10n.text("Not checked yet") }
+        return unchecked == 0 ? L10n.text("All responding") : L10n.text("%lld responding", sources.count - unchecked)
+    }
+}
+
+/// Check Sources › Check Music Sources (#6340), as Check Book Sources is for books: asks every LX Music source for a
+/// song, then lists the ones that failed or didn't answer in time, and how long the others took. Turning one off is the
+/// listener's choice; none is deleted.
+struct MusicSourceCheckView: View {
+    @Environment(Store.self) private var store
+    @State private var check = MusicSourceCheck.shared
+    @State private var confirmsTurningOff = false
+
+    var body: some View {
+        let failing = check.failing(in: store.lxSources)
+        let on = failing.filter(\.enabled)
+        page(failing: failing, on: on, responding: check.responding(in: store.lxSources))
+            .confirmationDialog(L10n.text("Turn Off %lld Music Sources?", on.count), isPresented: $confirmsTurningOff, titleVisibility: .visible) {
+                Button(L10n.text("Turn Off")) { for source in on { LXSourceLibrary.shared.setEnabled(source.id, false) } }
+                Button(L10n.text("Cancel"), role: .cancel) {}
+            } message: {
+                Text(L10n.text("They stay in their lists, where they can be turned on again."))
+            }
+    }
+
+    @ViewBuilder private func page(failing: [LXSource], on: [LXSource], responding: [(source: LXSource, seconds: Double)]) -> some View {
+        #if os(tvOS)
+        TVSettingsListPage(symbol: "checklist", title: L10n.text("Check Music Sources"), subtitle: Self.note) {
+            SettingsGroup {
+                TVSettingsRowLabel(title: status, value: counts(responding.count, failing.count), busy: check.running)
+                TVSettingsAction(title: runTitle, action: toggle)
+                    .accessibilityIdentifier("musicSourceCheck.run")
+            }
+            if !failing.isEmpty {
+                SettingsGroup(title: L10n.text("Not Responding")) {
+                    TVSettingsAction(title: L10n.text("Turn Off These Music Sources (%lld)", on.count)) { confirmsTurningOff = true }
+                        .disabled(check.running || on.isEmpty)
+                    ForEach(failing) { source in
+                        Button { LXSourceLibrary.shared.setEnabled(source.id, !source.enabled) } label: {
+                            TVSettingsRowLabel(title: source.info.name, detail: reason(source), value: L10n.text(source.enabled ? "On" : "Off"))
+                        }
+                        .glassRow()
+                    }
+                }
+            }
+            if !responding.isEmpty {
+                SettingsGroup(title: L10n.text("Response Times")) {
+                    ForEach(responding, id: \.source.id) { answer in
+                        TVSettingsRowLabel(title: answer.source.info.name, value: time(answer.seconds))
+                    }
+                }
+            }
+        }
+        #else
+        List {
+            Section {
+                SourceCheckProgress(title: status, counts: counts(responding.count, failing.count), done: check.done, total: check.total, running: check.running)
+                SettingsActionRow(symbol: check.running ? "stop.circle" : "arrow.clockwise", title: runTitle, action: toggle)
+                    .accessibilityIdentifier("musicSourceCheck.run")
+            } footer: { Text(Self.note) }
+            if !failing.isEmpty {
+                Section {
+                    SettingsActionRow(symbol: "xmark.circle", tint: .gray, title: L10n.text("Turn Off These Music Sources (%lld)", on.count)) { confirmsTurningOff = true }
+                        .disabled(check.running || on.isEmpty)
+                        .accessibilityIdentifier("musicSourceCheck.turnOff")
+                    ForEach(failing) { source in
+                        Toggle(isOn: Binding(get: { source.enabled }, set: { LXSourceLibrary.shared.setEnabled(source.id, $0) })) {
+                            FormLabel(symbol: "music.note", tint: .pink, title: source.info.name, subtitle: reason(source))
+                                .lineLimit(2)
+                        }
+                        .settingsSwitch()
+                    }
+                } header: { Text(L10n.text("Not Responding")) }
+            }
+            if !responding.isEmpty {
+                Section {
+                    ForEach(responding, id: \.source.id) { answer in
+                        HStack(spacing: 12) {
+                            Text(answer.source.info.name).lineLimit(1)
+                            Spacer(minLength: 8)
+                            Text(time(answer.seconds)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
+                } header: { Text(L10n.text("Response Times")) }
+            }
+        }
+        .screenTitle(L10n.text("Check Music Sources"))
+        #endif
+    }
+
+    private static var note: String {
+        L10n.text("Each LX Music source is asked for the address of up to three well-known songs, %lld sources at a time. Sources that fail or don't answer in time are listed here; nothing is turned off unless you choose to.", MusicSourceCheck.width)
+    }
+    private var status: String {
+        if check.running { return L10n.text("Checking %lld of %lld", check.done, check.total) }
+        guard let date = check.finishedAt, check.unchecked(in: store.lxSources).count < store.lxSources.count else { return L10n.text("Not checked yet") }
+        return L10n.text("Last checked %@", date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: L10n.locale)))
+    }
+    private func counts(_ responding: Int, _ failing: Int) -> String {
+        let known = L10n.text("%lld responding", responding) + " · " + L10n.text("%lld not responding", failing)
+        let unchecked = check.unchecked(in: store.lxSources).count
+        return check.running || check.finishedAt == nil || unchecked == 0 ? known : known + " · " + L10n.text("%lld not checked", unchecked)
+    }
+    private var runTitle: String { L10n.text(check.running ? "Stop" : check.finishedAt == nil ? "Check Now" : "Check Again") }
+    private func toggle() { if check.running { check.stop() } else { check.start(store.lxSources) } }
+    private func time(_ seconds: Double) -> String { L10n.text("%@ seconds", String(format: "%.1f", seconds)) }
+    private func reason(_ source: LXSource) -> String {
+        switch check.outcome(source) {
+        case .timedOut: L10n.text("No answer in %lld seconds", MusicSourceCheck.deadline)
+        case .failed(let message): message
+        default: ""
+        }
     }
 }

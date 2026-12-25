@@ -52,6 +52,12 @@ struct DiscoverDetailView: View {
     #endif
     /// Whether the page searches the viewer's sources by itself when it opens (#6742).
     @StoredSetting("discover.autoSearchSources") private var autoSearchesSources = true
+    /// Whether the top button starts the search on this page, where its results show: with automatic search off, until
+    /// that search has begun (#6742). Otherwise it opens the search page, and is named for that (#9717).
+    private var searchesHere: Bool { !autoSearchesSources && sources == nil }
+    private var findSourcesTitle: String {
+        store.subscription == nil ? "Add Subscription" : searchesHere ? "Search Sources" : "Global Search"
+    }
     #if !os(tvOS)
     /// The Copy Title button hides until the title is tapped, then fades away by itself.
     @State private var copyShown = false
@@ -703,12 +709,11 @@ struct DiscoverDetailView: View {
         Button {
             episode = nil
             if store.subscription == nil { store.section = .settings }
-            // With automatic search off, the first tap starts the search on this page, where its results show (#6742).
-            else if !autoSearchesSources, sources == nil { startSources(manual: true) }
+            else if searchesHere { startSources(manual: true) }
             else { store.searchVideos(searchName) }
         } label: {
             // One line in every language: the round buttons beside it leave it room; shrinking a little is the last resort.
-            Label(L10n.text(store.subscription == nil ? "Add Subscription" : "Search Sources"), systemImage: "magnifyingglass")
+            Label(L10n.text(findSourcesTitle), systemImage: "magnifyingglass")
                 .font(.system(size: 15, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.85)
                 .modifier(DiscoverSourcePlate(dark: dark))
         }.buttonStyle(.plain).accessibilityIdentifier("discover.findSources")
@@ -1082,7 +1087,7 @@ private struct DiscoverLoadFailure: View {
     private func message(_ resetsAt: Date?) -> String {
         if let resetsAt {
             return String(format: L10n.text("Too many title details were requested from your network today. They load again after %@."),
-                          resetsAt.formatted(date: .omitted, time: .shortened))
+                          resetsAt.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: L10n.locale)))
         }
         if (error as? URLError)?.code == .notConnectedToInternet {
             return L10n.text("No internet connection. Check your network and try again.")
@@ -1653,7 +1658,7 @@ private struct DiscoverSourceEpisodes<CatalogEpisodes: View>: View {
                                     Button {
                                         if sources.matches.isEmpty { store.searchVideos(searchName) } else { changing = true }
                                     } label: {
-                                        Label(L10n.text(sources.matches.isEmpty ? "Search Sources" : "Change Source"), systemImage: "magnifyingglass")
+                                        Label(L10n.text(sources.matches.isEmpty ? "Global Search" : "Change Source"), systemImage: "magnifyingglass")
                                     }
                                     #if os(tvOS)
                                     .glassPill()
@@ -2405,7 +2410,7 @@ extension DiscoverDetailView {
             HStack(alignment: .top, spacing: 56) {
                 VStack(alignment: .leading, spacing: 14) {
                     Button { tvFindSources() } label: {
-                        Label(L10n.text(store.subscription == nil ? "Add Subscription" : "Search Sources"), systemImage: "magnifyingglass")
+                        Label(L10n.text(findSourcesTitle), systemImage: "magnifyingglass")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(DiscoverTVActionStyle(height: 82, font: 30))
@@ -2483,8 +2488,7 @@ extension DiscoverDetailView {
     private func tvFindSources() {
         episode = nil
         if store.subscription == nil { store.section = .settings }
-        // With automatic search off, the first press starts the search on this page, where its results show (#6742).
-        else if !autoSearchesSources, sources == nil { startSources(manual: true) }
+        else if searchesHere { startSources(manual: true) }
         else { store.searchVideos(searchName) }
     }
 
@@ -2500,7 +2504,7 @@ extension DiscoverDetailView {
                         .frame(maxWidth: 1300, alignment: .leading)
                 }
                 Button { tvFindSources() } label: {
-                    Label(L10n.text(store.subscription == nil ? "Add Subscription" : "Search Sources"), systemImage: "magnifyingglass")
+                    Label(L10n.text(findSourcesTitle), systemImage: "magnifyingglass")
                         .frame(width: 380)
                 }
                 .buttonStyle(DiscoverTVActionStyle(height: 86, font: 30))
@@ -2775,7 +2779,7 @@ private struct DiscoverTitleSearchSheet: View {
                         } else {
                             Text(L10n.text("Leave it blank to search by the title's name, %@.", defaultName))
                         }
-                        if Incognito.shared.isOn {
+                        if Incognito.shared.covers(.video) {
                             Text(L10n.text("This choice lasts only until you leave Incognito."))
                         }
                     }
@@ -2963,7 +2967,7 @@ private struct DiscoverTitleSearchSheet: View {
     private var keywordNote: String {
         var lines = [checked == .invalid ? L10n.text("Up to %lld characters, on one line.", TitleSearchOverride.maxKeywordLength)
                                          : L10n.text("Leave it blank to search by the title's name, %@.", defaultName)]
-        if Incognito.shared.isOn { lines.append(L10n.text("This choice lasts only until you leave Incognito.")) }
+        if Incognito.shared.covers(.video) { lines.append(L10n.text("This choice lasts only until you leave Incognito.")) }
         return lines.joined(separator: "\n")
     }
     #endif

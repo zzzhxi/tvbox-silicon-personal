@@ -14,6 +14,8 @@ struct MangaReading: Identifiable {
 
 /// A comic's page: cover, details, tags, chapters, and the Read / Continue button.
 struct MangaDetailView: View {
+    /// The heart is springing, just after a tap saved the comic.
+    @State private var celebrating = false
     let comic: MangaComic
     /// Opens the reader where the viewer stopped as soon as the chapters load: a Continue Reading widget's tap.
     var continuesReading = false
@@ -21,7 +23,8 @@ struct MangaDetailView: View {
     @State private var details: MangaDetails?
     @State private var failure: String?
     @State private var reading: MangaReading?
-    @State private var newestFirst = false
+    /// Kept for every comic, as the video page keeps its episode order (#9397).
+    @AppStorage("mangaChaptersReversed") private var newestFirst = false
     /// Which chapters the list shows: "all", "unread", "cached" (not on Apple TV) or "bookmarked".
     @State private var chapterFilter = "all"
     @State private var group = 0
@@ -189,7 +192,7 @@ struct MangaDetailView: View {
     /// first match, like the novel detail's source switch. Hidden when there is only this source. A source with no
     /// match, or one that fails, says so in the notice instead of opening an empty page.
     private var sourceSwitchMenu: some View {
-        let others = store.sources.filter { $0.key != comic.sourceKey }
+        let others = store.visibleSources.filter { $0.key != comic.sourceKey }
         return Group {
             if !others.isEmpty {
                 Menu {
@@ -992,17 +995,22 @@ struct MangaDetailView: View {
             .buttonStyle(.plain)
             .disabled(details == nil).opacity(details == nil ? 0.6 : 1)
             .accessibilityIdentifier("manga.read")
-            Button { withAnimation(.smooth) { store.toggleFavorite(current) } } label: {
+            Button {
+                if !saved { celebrating = true }
+                withAnimation(.smooth) { store.toggleFavorite(current) }
+            } label: {
                 Image(systemName: saved ? "heart.fill" : "heart").font(.system(size: 20))
                     .foregroundStyle(saved ? AnyShapeStyle(Brand.rose) : AnyShapeStyle(.white))
                     .contentTransition(.symbolEffect(.replace))
+                    // The heart springs when the comic is saved (#4629), as a video's and a song's do.
+                    .modifier(HeartCelebration(running: $celebrating, subject: current.id, on: saved, heartSize: 20))
                     .frame(width: 52, height: 52).glassSurface(.regular, in: Circle()).contentShape(Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(saved ? L10n.text("Saved") : L10n.text("Favorite"))
             .accessibilityAddTraits(saved ? .isSelected : [])
             .accessibilityIdentifier("manga.favorite")
-            if store.sources.contains(where: { $0.key != comic.sourceKey }) {
+            if store.visibleSources.contains(where: { $0.key != comic.sourceKey }) {
                 sourceSwitchMenu
                     .labelStyle(.iconOnly)
                     .font(.system(size: 18, weight: .medium)).foregroundStyle(.white)
@@ -1401,7 +1409,8 @@ enum MangaChapterLayout {
     }()
 
     static func text(_ date: Date, now: Date = Date()) -> String {
-        let age = now.timeIntervalSince(date)
+        let age = now.timeIntervalSince(date), locale = L10n.locale
+        if relative.locale != locale { relative.locale = locale; day.locale = locale }
         if age >= 0, age < 7 * 86_400 { return relative.localizedString(for: date, relativeTo: now) }
         return day.string(from: date)
     }

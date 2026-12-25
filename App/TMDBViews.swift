@@ -238,6 +238,8 @@ struct CatalogRatings: View {
     private(set) var chosen = false
     private var key: String?
     private var request: TMDBMatch.Request?
+    /// The season a drive's folder names (#6232): it goes before the one an earlier answer read from the title.
+    @ObservationIgnored var namedSeason: Int?
 
     /// TMDB's facts line; the scores show as badges (`TMDBMatch.Details.ratingValues`).
     var facts: String { details?.facts ?? "" }
@@ -327,7 +329,7 @@ struct CatalogRatings: View {
 
     func choose(_ type: TMDBMatch.MediaType, id: Int, season: Int?) async {
         guard let key else { return }
-        let season = type == .tv ? season ?? answer?.season ?? 1 : nil
+        let season = type == .tv ? season ?? namedSeason ?? answer?.season ?? 1 : nil
         chosen = true
         await TMDBMatchStore.shared.choose(.work(type, id, season: season), for: key)
         if let request { Task.detached { await TMDBMatch.link(request, to: type, id: id, season: season) } }
@@ -379,20 +381,39 @@ struct CatalogRatings: View {
         }
     }
 
-    /// TMDB's episode for each of the line's episodes, when the season lines up.
-    func episodes(_ items: [Episode]) -> [Episode.ID: TMDBMatch.EpisodeInfo] {
+    /// TMDB's episode for each of the line's episodes, when the season lines up. A line none of whose names line up takes
+    /// them from the video's other lines (`all`, every line's episodes), by the number each name states (#8564).
+    func episodes(_ items: [Episode], among all: [Episode] = []) -> [Episode.ID: TMDBMatch.EpisodeInfo] {
         guard let details, details.season != nil else { return [:] }
-        let mapped = details.episodes(for: items.map(\.name), numbering: numbering, offset: offset)
+        let names = items.map(\.name)
+        var mapped = details.episodes(for: names, numbering: numbering, offset: offset)
+        if all.count > items.count, mapped.allSatisfy({ $0 == nil }) {
+            mapped = details.episodes(for: names, sharing: sharedEpisodes(all, details: details))
+        }
         var result: [Episode.ID: TMDBMatch.EpisodeInfo] = [:]
         for (episode, info) in zip(items, mapped) { result[episode.id] = info }
         return result
     }
 
+    /// `numberedEpisodes` of the video's lines, worked out once: a page asks with every redraw, and a drive's lines can hold
+    /// hundreds of names.
+    @ObservationIgnored private var shared: (lines: [Episode.ID], details: TMDBMatch.Details, numbering: TMDBMatch.Numbering, offset: Int,
+                                             episodes: [Int: TMDBMatch.EpisodeInfo])?
+
+    private func sharedEpisodes(_ all: [Episode], details: TMDBMatch.Details) -> [Int: TMDBMatch.EpisodeInfo] {
+        let lines = all.map(\.id)
+        if let shared, shared.lines == lines, shared.details == details, shared.numbering == numbering, shared.offset == offset { return shared.episodes }
+        let names = Dictionary(grouping: all, by: \.flag).sorted { $0.key < $1.key }.map { $0.value.map(\.name) }
+        let episodes = details.numberedEpisodes(in: names, numbering: numbering, offset: offset)
+        shared = (lines, details, numbering, offset, episodes)
+        return episodes
+    }
+
     /// TMDB's episodes for picture tiles: when TMDB lined up any of the line's episodes and has a picture to
     /// show (#6537). An episode without its own still (TMDB is often days behind on a show still airing, and many
     /// shows have none) shows the show's backdrop with its number, as other players do. Empty for the small chips.
-    func episodeTiles(_ items: [Episode]) -> [Episode.ID: TMDBMatch.EpisodeInfo] {
-        let mapped = episodes(items)
+    func episodeTiles(_ items: [Episode], among all: [Episode] = []) -> [Episode.ID: TMDBMatch.EpisodeInfo] {
+        let mapped = episodes(items, among: all)
         guard TMDBMatch.showsEpisodeTiles(itemCount: items.count, mappedCount: mapped.count,
                                           hasPicture: mapped.values.contains(where: { $0.still != nil }) || !episodeBackdrops.isEmpty)
         else { return [:] }
@@ -423,7 +444,7 @@ extension TMDBMatch.Step {
 }
 
 extension TMDBMatch.Details {
-    /// Year, genres and length (or seasons); the scores show as badges beside it (`ratingValues`).
+    /// Year, genres and length (or seasons and episodes); the scores show as badges beside it (`ratingValues`).
     var facts: String {
         var parts: [String] = []
         if let year { parts.append(String(year)) }
@@ -431,6 +452,9 @@ extension TMDBMatch.Details {
         if mediaType == .tv {
             let count = seasons.filter { $0.number > 0 }.count
             if count > 1 { parts.append(L10n.text("%lld Seasons", count)) }
+            // How long the series is, all seasons together (#9437).
+            let episodes = totalEpisodes
+            if episodes > 1 { parts.append(L10n.text("%lld episodes", episodes)) }
         } else if let runtime, runtime > 0 {
             let minutes = Int(runtime.rounded())
             parts.append(minutes >= 60 ? L10n.text("%lldh %lldm", minutes / 60, minutes % 60) : L10n.text("%lld min", minutes))
@@ -783,7 +807,7 @@ struct TMDBInfoGrid: View {
         if !makers.isEmpty { rows.append((L10n.text(details.mediaType == .tv ? "Created By" : "Directed By"), makers)) }
         if !studiosShown, !details.networks.isEmpty { rows.append((L10n.text(details.mediaType == .tv ? "Network" : "Studio"), details.networks.joined(separator: "、"))) }
         if let date = details.date { rows.append((L10n.text(details.mediaType == .tv ? "First Aired" : "Released"), date)) }
-        let countries = details.countries.compactMap { Locale.current.localizedString(forRegionCode: $0) }
+        let countries = details.countries.compactMap { L10n.locale.localizedString(forRegionCode: $0) }
         if !countries.isEmpty { rows.append((L10n.text("Country or Region"), countries.joined(separator: "、"))) }
         return rows
     }
@@ -1151,28 +1175,32 @@ struct EpisodeNumberArt: View {
     let name: String
     /// Over the show's backdrop: white, on a shade that keeps it readable, at the leading edge clear of the runtime.
     var onImage = false
+    @Environment(\.tileCoverSize) private var tileSize
     var body: some View {
-        GeometryReader { proxy in
-            let number = TMDBMatch.episodeNumber(name)
-            let label = number.map { String(format: "%02d", $0) } ?? (name.count <= 6 ? name : nil)
-            let height = proxy.size.height
-            ZStack(alignment: onImage ? .bottomLeading : .bottomTrailing) {
-                if onImage {
-                    LinearGradient(colors: [.black.opacity(0.1), .black.opacity(0.6)], startPoint: .topTrailing, endPoint: .bottomLeading)
-                } else {
-                    LinearGradient(colors: [Color.primary.opacity(0.05), Color.primary.opacity(0.13)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                }
-                if let label {
-                    Text(label)
-                        .font(.system(size: height * (number == nil ? 0.3 : 0.62), weight: .heavy).italic())
-                        .foregroundStyle(onImage ? Color.white.opacity(0.92) : Color.primary.opacity(0.78))
-                        .shadow(color: .black.opacity(onImage ? 0.3 : 0), radius: 6)
-                        .lineLimit(1).minimumScaleFactor(0.3)
-                        .padding(.horizontal, height * 0.12).padding(.bottom, height * (number == nil ? 0.12 : 0.02))
-                }
-            }
+        Group {
+            if let tileSize { art(height: tileSize.height) } else { GeometryReader { proxy in art(height: proxy.size.height) } }
         }
         .accessibilityHidden(true)
+    }
+
+    private func art(height: CGFloat) -> some View {
+        let number = TMDBMatch.episodeNumber(name)
+        let label = number.map { String(format: "%02d", $0) } ?? (name.count <= 6 ? name : nil)
+        return ZStack(alignment: onImage ? .bottomLeading : .bottomTrailing) {
+            if onImage {
+                LinearGradient(colors: [.black.opacity(0.1), .black.opacity(0.6)], startPoint: .topTrailing, endPoint: .bottomLeading)
+            } else {
+                LinearGradient(colors: [Color.primary.opacity(0.05), Color.primary.opacity(0.13)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            }
+            if let label {
+                Text(label)
+                    .font(.system(size: height * (number == nil ? 0.3 : 0.62), weight: .heavy).italic())
+                    .foregroundStyle(onImage ? Color.white.opacity(0.92) : Color.primary.opacity(0.78))
+                    .shadow(color: .black.opacity(onImage ? 0.3 : 0), radius: 6)
+                    .lineLimit(1).minimumScaleFactor(0.3)
+                    .padding(.horizontal, height * 0.12).padding(.bottom, height * (number == nil ? 0.12 : 0.02))
+            }
+        }
     }
 }
 
@@ -1200,6 +1228,11 @@ struct TMDBEpisodeTile: View {
     var showsOverview = false
     /// Watched, or how far it got (#7263): a checkmark before the name, or a line along the picture's foot.
     var watch: EpisodeWatchState = .unwatched
+    /// The source's own name for the episode, its file name, which leads the tile when the viewer picked file names
+    /// over TMDB's titles (#1981). nil keeps `name`.
+    var source: String? = nil
+    /// Read as the tile is drawn, so the episode list's button turns every tile at once.
+    @AppStorage(EpisodeTitleStyle.key) private var titleStyle = EpisodeTitleStyle.summary.rawValue
     private var backdrop: URL? {
         guard !backdrops.isEmpty else { return nil }
         let number = max(info?.number ?? TMDBMatch.episodeNumber(name) ?? 1, 1)
@@ -1207,6 +1240,7 @@ struct TMDBEpisodeTile: View {
     }
     var body: some View {
         let shownName = EpisodeLabels.displayLabel(name)
+        let style = EpisodeTitleStyle.normalized(titleStyle)
         VStack(alignment: .leading, spacing: 6) {
             Color.clear.aspectRatio(16.0 / 9.0, contentMode: .fit)
                 .overlay {
@@ -1256,20 +1290,32 @@ struct TMDBEpisodeTile: View {
             let episodeTitle = info.map { EpisodeLabels.displayLabel($0.name) }
                 .flatMap { $0.isEmpty || $0 == shownName || Self.isPlaceholder($0) ? nil : $0 }
             // TMDB's scraped title is the primary line when there is one; the resource's name moves to the caption,
-            // so the episode is still found by its file name.
-            let primary = episodeTitle ?? shownName
-            let resourceName: String? = episodeTitle == nil ? nil : shownName
+            // so the episode is still found by its file name. With file names picked (#1981) the two swap places.
+            let lines = EpisodeTitleStyle.lines(tmdbTitle: episodeTitle, label: shownName, source: source, style: style)
+            // The number leads the line where nothing else on the tile says it (#5087); a file name stands as it is.
+            let number = lines.primary == (episodeTitle ?? shownName)
+                ? TMDBMatch.tileNumber(info?.number, name: shownName, titled: episodeTitle != nil) : nil
+            let primary = [number.map { L10n.text("Episode %1$@", String($0)) }, lines.primary].compactMap { $0 }.joined(separator: " · ")
+            let resourceName = lines.secondary
             if oneLine {
                 HStack(spacing: 4) {
                     if watch.isWatched { WatchedCheck(font: .caption2.weight(.bold)) }
                     Text(([primary] + [resourceName].compactMap { $0 }).joined(separator: " · "))
                         .font(.caption.weight(current ? .bold : .medium)).lineLimit(1)
+                        .truncationMode(style == .fileName ? .middle : .tail)
                 }
                 .foregroundStyle(current ? Brand.accent : watch.isWatched ? .secondary : .primary).cardCaption()
             } else {
-                HStack(spacing: 4) {
+                HStack(alignment: style == .fileName ? .firstTextBaseline : .center, spacing: 4) {
                     if watch.isWatched { WatchedCheck() }
-                    Text(primary).font(.subheadline.weight(current ? .bold : .semibold)).lineLimit(1)
+                    if style == .fileName {
+                        // Two lines on every tile, cut in the middle: a file name's tail (2160p, DV, 60fps) is what
+                        // tells the copies apart, and the room kept on short names keeps a row of tiles one height.
+                        Text(primary).font(.subheadline.weight(current ? .bold : .semibold))
+                            .lineLimit(2, reservesSpace: true).truncationMode(.middle)
+                    } else {
+                        Text(primary).font(.subheadline.weight(current ? .bold : .semibold)).lineLimit(1)
+                    }
                 }
                 .foregroundStyle(current ? Brand.accent : watch.isWatched ? .secondary : .primary).cardCaption()
                 // Always a second line, so tiles in a row stay one height.
@@ -1284,6 +1330,8 @@ struct TMDBEpisodeTile: View {
                 }
             }
         }
+        // What is on the picture knows its size from here, not from the layout (`tileCoverSize`).
+        .environment(\.tileCoverSize, width.map { CGSize(width: $0, height: $0 * 9 / 16) })
         .frame(width: width, alignment: .leading)
         .frame(maxWidth: width == nil ? .infinity : nil, alignment: .leading)
         .contentShape(Rectangle())
@@ -1291,7 +1339,7 @@ struct TMDBEpisodeTile: View {
 
     /// TMDB's stand-in for an episode it has no title for yet (第08集, Episode 8), which only repeats the number.
     static func isPlaceholder(_ name: String) -> Bool {
-        name.wholeMatch(of: /(?:第\s*\d+\s*[集话話]|[Ee]pisode\s*\d+|[Ee][Pp]\.?\s*\d+)/) != nil
+        TMDBMatch.isPlaceholderTitle(name)
     }
 }
 
@@ -1320,6 +1368,8 @@ struct EpisodePickerCard: View {
     /// The video's own cover, for a show TMDB doesn't know: drawn whole over a blurred fill of itself.
     var poster: URL? = nil
     var posterHeaders: [String: String] = [:]
+    /// TMDB's titles or the file names first, as on `TMDBEpisodeTile` (#1981).
+    @AppStorage(EpisodeTitleStyle.key) private var titleStyle = EpisodeTitleStyle.summary.rawValue
 
     var body: some View {
         let title = EpisodeLabels.cardName(name)
@@ -1327,6 +1377,11 @@ struct EpisodePickerCard: View {
         let key = label.flatMap { $0.count <= 16 ? EpisodeLabels.displayLabel($0) : nil } ?? EpisodeLabels.key(source ?? name)
         let tmdbTitle = info.map { EpisodeLabels.displayLabel($0.name) }
             .flatMap { $0.isEmpty || $0 == title || TMDBEpisodeTile.isPlaceholder($0) ? nil : $0 }
+        let style = EpisodeTitleStyle.normalized(titleStyle)
+        let lines = EpisodeTitleStyle.lines(tmdbTitle: tmdbTitle, label: title, source: source, style: style)
+        // Under TMDB's title the source's name, unless it is only the key the cover already shows; under a file name,
+        // TMDB's title.
+        let resource = style == .fileName ? lines.secondary : tmdbTitle == nil || title == key ? nil : title
         VStack(alignment: .leading, spacing: 6) {
             cover(title: tmdbTitle ?? title, key: key)
             // Room for two lines of name and the caption whatever the name needs, so every card in the grid is one
@@ -1340,15 +1395,17 @@ struct EpisodePickerCard: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         if watch.isWatched { WatchedCheck() }
-                        Text(tmdbTitle ?? title)
+                        Text(lines.primary)
                             .font(titleFont)
                             .lineLimit(2)
                             // With the number on the cover the end can go; without one, the end may tell episodes apart.
-                            .truncationMode(key == nil ? .middle : .tail)
+                            // A file name's end (2160p, DV) always tells its copies apart.
+                            .truncationMode(key == nil || style == .fileName ? .middle : .tail)
                             .multilineTextAlignment(.leading)
                     }
                     .foregroundStyle(current ? Brand.accent : watch.isWatched ? Color.secondary : Color.primary)
-                    caption(resource: tmdbTitle == nil || title == key ? nil : title)
+                    // Under a file name, which already carries its size and quality, TMDB's title beats the details.
+                    caption(resource: resource, first: style == .fileName && resource != nil)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1422,9 +1479,12 @@ struct EpisodePickerCard: View {
             .background(.black.opacity(0.55), in: Capsule()).foregroundStyle(.white)
     }
 
-    /// One line: the file's badges and size, else the source's name when TMDB's title is above it.
-    @ViewBuilder private func caption(resource: String?) -> some View {
-        if let detail {
+    /// One line: the file's badges and size, else the source's name when TMDB's title is above it. `first` puts
+    /// `resource` ahead of the details.
+    @ViewBuilder private func caption(resource: String?, first: Bool = false) -> some View {
+        if first, let resource {
+            Text(resource).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        } else if let detail {
             EpisodeFileDetail(detail: detail).foregroundStyle(.secondary)
         } else if let resource {
             Text(resource).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
@@ -1516,6 +1576,9 @@ struct TMDBArtwork: View {
             withAnimation(.easeOut(duration: 0.3)) { show(decoded) }
         }
     }
+
+    /// Drops a picture from the shared cache, so it is downloaded again.
+    static func forget(_ url: URL) { cache.removeObject(forKey: url as NSURL) }
 
     /// Downloads and decodes `url` into the shared cache off the main thread; nil when it doesn't load.
     static func load(_ url: URL, maxPixels: Int, headers: [String: String] = [:]) async -> CGImage? {

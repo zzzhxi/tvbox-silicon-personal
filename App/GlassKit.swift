@@ -163,8 +163,9 @@ extension View {
     /// The glass behind a player's button or label, or none with Classic controls. `backed`: a label shown over the
     /// picture on its own (the volume, a skip, a failure), which in Classic keeps a dark plate so it reads over a
     /// bright picture; the controls themselves have the controls' shading behind them and only cast a soft shadow.
-    func playerSurface(_ style: GlassStyle = .regular, in shape: some Shape, backed: Bool = false) -> some View {
-        modifier(PlayerSurface(style: style, shape: shape, backed: backed))
+    /// `plate`: how dark that plate is.
+    func playerSurface(_ style: GlassStyle = .regular, in shape: some Shape, backed: Bool = false, plate: Double = 0.55) -> some View {
+        modifier(PlayerSurface(style: style, shape: shape, backed: backed, plate: plate))
     }
 
     /// Passes the chosen `PlayerControlsStyle` down to the player's controls.
@@ -175,6 +176,7 @@ private struct PlayerSurface<S: Shape>: ViewModifier {
     let style: GlassStyle
     let shape: S
     let backed: Bool
+    let plate: Double
     @Environment(\.classicPlayerControls) private var classic
 
     @ViewBuilder func body(content: Content) -> some View {
@@ -184,7 +186,7 @@ private struct PlayerSurface<S: Shape>: ViewModifier {
             // Inside a group, whose own surface casts the shadow.
             content
         } else if backed {
-            content.background(.black.opacity(0.55), in: shape)
+            content.background(.black.opacity(plate), in: shape)
         } else {
             content.shadow(color: .black.opacity(0.55), radius: 3, y: 1)
         }
@@ -314,6 +316,13 @@ extension View {
         } else {
             base.toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         }
+    }
+
+    /// A page painted dark whatever the window's appearance, with its title in the toolbar: on macOS 26 the title stands
+    /// straight on the page, and in Light Mode it was black on black (#9904). The toolbar and its scroll edge stay as they
+    /// are; macOS 15 draws its band behind the title.
+    @ViewBuilder func darkToolbarTitle() -> some View {
+        if #available(macOS 26, *) { background { DetailToolbarAppearance(scheme: .dark) } } else { self }
     }
 
     /// A page with no toolbar band, as Discover: the toolbar's buttons float over the page, which fades under them.
@@ -931,6 +940,17 @@ private struct TVCardButton: ViewModifier {
 }
 #endif
 
+private struct TileCoverSizeKey: EnvironmentKey { static let defaultValue: CGSize? = nil }
+extension EnvironmentValues {
+    /// The size of the cover in a tile of a set width (`TMDBEpisodeTile`), for what is drawn on it to use instead of reading
+    /// it back from the layout. In the Apple TV player's Episodes row, whose panel is measured by its content, that read
+    /// asked for the tile's place while the row was still working it out, and SwiftUI stopped the app (#9456, #8815).
+    var tileCoverSize: CGSize? {
+        get { self[TileCoverSizeKey.self] }
+        set { self[TileCoverSizeKey.self] = newValue }
+    }
+}
+
 /// An overlay that `coverOverlay` hands down to the cover's `PosterImage`.
 struct CoverOverlay {
     let alignment: Alignment
@@ -1289,15 +1309,20 @@ struct EpisodeProgressLine: View {
     let progress: Double
     var onPicture = false
     var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                Capsule().fill(onPicture ? AnyShapeStyle(Color.white.opacity(0.3)) : AnyShapeStyle(.tertiary))
-                Capsule().fill(onPicture ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary))
-                    .frame(width: max(3, proxy.size.width * min(1, max(0, progress))))
-            }
+        ZStack {
+            Capsule().fill(onPicture ? AnyShapeStyle(Color.white.opacity(0.3)) : AnyShapeStyle(.tertiary))
+            Done(share: min(1, max(0, progress))).fill(onPicture ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary))
         }
         .frame(height: 3)
         .accessibilityHidden(true)
+    }
+
+    /// The played part, a shape rather than a width read back from the layout (`tileCoverSize`).
+    private struct Done: Shape {
+        let share: Double
+        func path(in rect: CGRect) -> Path {
+            Capsule().path(in: CGRect(x: rect.minX, y: rect.minY, width: max(3, rect.width * share), height: rect.height))
+        }
     }
 }
 
@@ -1439,8 +1464,16 @@ struct PosterTitleRows: PreferenceKey {
 private struct PosterTitleRowsEnvironmentKey: EnvironmentKey {
     static let defaultValue: [Int: CGFloat]? = nil
 }
+private struct FullPosterTitlesKey: EnvironmentKey {
+    static let defaultValue = false
+}
 
 extension EnvironmentValues {
+    /// Only a scrollable grid opts into the full-title layout; fixed-height shelves and Apple TV stay compact.
+    var fullPosterTitles: Bool {
+        get { self[FullPosterTitlesKey.self] }
+        set { self[FullPosterTitlesKey.self] = newValue }
+    }
     /// Nil outside a grid that levels its poster titles.
     var posterTitleRows: [Int: CGFloat]? {
         get { self[PosterTitleRowsEnvironmentKey.self] }
@@ -1449,12 +1482,26 @@ extension EnvironmentValues {
 }
 
 private struct LevelsPosterTitles: ViewModifier {
+    let allowsFullTitles: Bool
     @State private var rows: [Int: CGFloat] = [:]
+    #if !os(tvOS)
+    @StoredSetting(PosterTitlePreference.key) private var showsFullTitles = PosterTitlePreference.standard
+    #endif
+    private var fullTitles: Bool {
+        #if os(tvOS)
+        false
+        #else
+        allowsFullTitles && showsFullTitles
+        #endif
+    }
     func body(content: Content) -> some View {
         content
             .coordinateSpace(name: PosterTitleRows.space)
             .onPreferenceChange(PosterTitleRows.self) { new in if new != rows { rows = new } }
-            .environment(\.posterTitleRows, rows)
+            // In the full-title layout, let the row's tallest card set its height naturally. Feeding measurements
+            // of potentially very tall titles back into the row's position can otherwise move all the later rows.
+            .environment(\.posterTitleRows, fullTitles ? nil : rows)
+            .environment(\.fullPosterTitles, fullTitles)
     }
 }
 
@@ -1462,7 +1509,9 @@ extension View {
     /// On a grid of `PosterCard`s: the cards of one row give their titles the same height, the tallest title's, so a
     /// title that wraps to two lines doesn't leave its neighbours' captions a line higher. A row whose titles all fit
     /// one line stays one line tall.
-    func levelsPosterTitles() -> some View { modifier(LevelsPosterTitles()) }
+    func levelsPosterTitles(allowsFullTitles: Bool = false) -> some View {
+        modifier(LevelsPosterTitles(allowsFullTitles: allowsFullTitles))
+    }
 }
 
 /// Two-line card title that always takes two lines of height (so cards in a grid row match)
@@ -1637,8 +1686,11 @@ struct PosterFile {
             }
             // TMDB and Douban covers through Yingxia's Worker (MetadataProxy), from their own host when it fails.
             let routed = MetadataProxy.route(resource.url)
-            if routed != resource.url, let proxied = try? await HTTPClient().get(routed, headers: headers).0 { data = proxied }
-            else { data = try await HTTPClient().get(resource.url, headers: headers).0 }
+            let sent = headers
+            if routed != resource.url {
+                data = try await MetadataProxy.first(relay: { try await HTTPClient().get(routed, headers: sent).0 },
+                                                     host: { try await HTTPClient().get(resource.url, headers: sent).0 })
+            } else { data = try await HTTPClient().get(MediaServerArtwork.live(resource.url), headers: sent).0 }
         }
         return PosterFile(data: data) {
             guard cached == nil, !inline else { return }
@@ -1673,22 +1725,31 @@ private actor PosterLoader {
     /// A cover already decoded in memory, read at once: a view made again for a cover it showed before draws it in its
     /// first frame, instead of the placeholder until `load` answers.
     nonisolated func cached(_ resource: PosterResource, pixels: Int = standardPixels, shape: CGFloat? = nil,
-                            frame: CGSize? = nil) -> PosterBitmap? {
-        cache.object(forKey: Self.key(resource, pixels, shape: shape, frame: frame) as NSString)
+                            frame: CGSize? = nil, trim: Bool = false) -> PosterBitmap? {
+        cache.object(forKey: Self.key(resource, pixels, shape: shape, frame: frame, trim: trim) as NSString)
     }
 
-    private static func key(_ resource: PosterResource, _ pixels: Int, shape: CGFloat?, frame: CGSize?) -> String {
-        shape.map { key(resource, pixels, frame: frame) + "\n@\($0)" } ?? key(resource, pixels, frame: frame)
+    private static func key(_ resource: PosterResource, _ pixels: Int, shape: CGFloat?, frame: CGSize?,
+                            trim: Bool = false) -> String {
+        let shaped = shape.map { key(resource, pixels, frame: frame) + "\n@\($0)" } ?? key(resource, pixels, frame: frame)
+        return trim ? shaped + "\ntrim" : shaped
     }
 
     /// The cover fitted to a frame of `shape` (width over height): itself when it is about as wide, else
     /// `PosterImage.whole`. Kept beside the plain one, so a card made again draws it in its first frame.
-    func load(_ resource: PosterResource, pixels: Int = standardPixels, shape: CGFloat?, frame: CGSize? = nil) async throws -> PosterBitmap {
-        guard let shape else { return try await load(resource, pixels: pixels, frame: frame) }
-        let key = Self.key(resource, pixels, shape: shape, frame: frame) as NSString
+    func load(_ resource: PosterResource, pixels: Int = standardPixels, shape: CGFloat?, frame: CGSize? = nil,
+              trim: Bool = false) async throws -> PosterBitmap {
+        guard shape != nil || trim else { return try await load(resource, pixels: pixels, frame: frame) }
+        let key = Self.key(resource, pixels, shape: shape, frame: frame, trim: trim) as NSString
         if let image = cache.object(forKey: key) { return image }
         let plain = try await load(resource, pixels: pixels, frame: frame)
-        guard let whole = PosterImage.whole(plain.image, shape: shape) else { return plain }
+        let fitted = trim ? CoverBorders.trimmed(plain.image) ?? plain.image : plain.image
+        guard let shape, let whole = PosterImage.whole(fitted, shape: shape) else {
+            // Kept under this key also when there was nothing to trim, so `cached` finds it for a view made again.
+            let bitmap = fitted === plain.image ? plain : PosterBitmap(fitted, aspect: plain.aspect)
+            cache.setObject(bitmap, forKey: key, cost: fitted.bytesPerRow * fitted.height)
+            return bitmap
+        }
         // Its own shape stays the cover's: a list working out its covers' shape (`CoverSampler`, #3622) must still see a
         // wide one as wide, not as the poster frame it was fitted into.
         let bitmap = PosterBitmap(whole, aspect: plain.aspect)
@@ -1760,6 +1821,9 @@ struct PosterImage: View {
     /// landscape card) or much wider (a wide logo on a poster card, #4150) stands whole over a blurred, dimmed fill
     /// of itself instead of being cropped to its middle band.
     var shape: CGFloat? = nil
+    /// Plain white bars baked into both sides of the picture itself are cropped away before it fills its
+    /// frame, as some music sources serve their covers padded that way (#9293).
+    var trimsBorders = false
     /// Called when the cover still couldn't be loaded after its retry, so the view can show another picture instead
     /// (#5042: the History card falls back to the library's cover for the title).
     var onFailure: (@MainActor () -> Void)? = nil
@@ -1777,7 +1841,7 @@ struct PosterImage: View {
     /// window is resized, the cover decoded for the frame's last size, until the one for its new size is in.
     private func shown(_ request: Request) -> PosterBitmap? {
         bitmap ?? kept.bitmap(for: request)
-            ?? resource.flatMap { PosterLoader.shared.cached($0, pixels: pixels, shape: shape, frame: request.fill?.size) }
+            ?? resource.flatMap { PosterLoader.shared.cached($0, pixels: pixels, shape: shape, frame: request.fill?.size, trim: request.trim) }
             ?? kept.resized(for: request)
     }
     /// The frame in pixels, for a cover decoded to fill it.
@@ -1785,7 +1849,7 @@ struct PosterImage: View {
         let width: Int, height: Int
         var size: CGSize { CGSize(width: width, height: height) }
     }
-    private struct Request: Hashable { let resource: PosterResource?, pixels: Int, shape: CGFloat?, fill: Fill? }
+    private struct Request: Hashable { let resource: PosterResource?, pixels: Int, shape: CGFloat?, fill: Fill?, trim: Bool }
     /// A reference the view holds on to; writing it redraws nothing.
     private final class Kept {
         private var request: Request?
@@ -1795,7 +1859,7 @@ struct PosterImage: View {
         /// The same cover decoded for another size of frame.
         func resized(for request: Request) -> PosterBitmap? {
             guard let kept = self.request, kept.fill != request.fill, kept.resource == request.resource,
-                  kept.pixels == request.pixels, kept.shape == request.shape else { return nil }
+                  kept.pixels == request.pixels, kept.shape == request.shape, kept.trim == request.trim else { return nil }
             return bitmap
         }
     }
@@ -1809,10 +1873,11 @@ struct PosterImage: View {
             let side = { (points: CGFloat) in Int((points * displayScale / 16).rounded(.up)) * 16 }
             cover(Request(resource: resource, pixels: pixels, shape: shape,
                           fill: proxy.size.width >= 1 && proxy.size.height >= 1
-                            ? Fill(width: side(proxy.size.width), height: side(proxy.size.height)) : nil))
+                            ? Fill(width: side(proxy.size.width), height: side(proxy.size.height)) : nil,
+                          trim: trimsBorders))
         }
         #else
-        cover(Request(resource: resource, pixels: pixels, shape: shape, fill: nil))
+        cover(Request(resource: resource, pixels: pixels, shape: shape, fill: nil, trim: trimsBorders))
         #endif
     }
 
@@ -1827,7 +1892,7 @@ struct PosterImage: View {
             guard let resource else { return }
             // The loader already holds it, and `shown` usually drew it in the first frame: nothing to load or to set,
             // only a reference to keep, as the loader may let it go.
-            if let cached = PosterLoader.shared.cached(resource, pixels: pixels, shape: shape, frame: request.fill?.size) {
+            if let cached = PosterLoader.shared.cached(resource, pixels: pixels, shape: shape, frame: request.fill?.size, trim: request.trim) {
                 kept.keep(cached, for: request)
                 // Drawn as the placeholder, and the cover came in since: a card scrolled off while its cover loaded
                 // (this task was cancelled, the loader's wasn't) comes back without being drawn again, so without
@@ -1852,7 +1917,7 @@ struct PosterImage: View {
                     try? await Task.sleep(for: .seconds(2))
                     if Task.isCancelled { return }
                 }
-                guard let image = try? await PosterLoader.shared.load(resource, pixels: pixels, shape: shape, frame: request.fill?.size),
+                guard let image = try? await PosterLoader.shared.load(resource, pixels: pixels, shape: shape, frame: request.fill?.size, trim: request.trim),
                       !Task.isCancelled else { continue }
                 bitmap = image
                 kept.keep(image, for: request)
@@ -1952,12 +2017,19 @@ struct TVCoverImage: View {
     @Environment(\.locale) private var locale
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.tileCoverSize) private var tileSize
     var body: some View {
-        GeometryReader { proxy in
-            Image(decorative: baked(PosterImage.cover(image, proxy.size), proxy.size), scale: 1).resizable()
-                .overlay { if image == nil, let symbol { Image(systemName: symbol).font(.title2).foregroundStyle(.white.opacity(0.55)) } }
-                .preference(key: CardCoverHeightKey.self, value: proxy.size.height)
+        if let tileSize {
+            artwork(tileSize)
+        } else {
+            GeometryReader { proxy in artwork(proxy.size) }
         }
+    }
+
+    private func artwork(_ size: CGSize) -> some View {
+        Image(decorative: baked(PosterImage.cover(image, size), size), scale: 1).resizable()
+            .overlay { if image == nil, let symbol { Image(systemName: symbol).font(.title2).foregroundStyle(.white.opacity(0.55)) } }
+            .preference(key: CardCoverHeightKey.self, value: size.height)
     }
 
     /// The cover with its `coverOverlay`s painted in, so the lift moves, grows and tilts them with the artwork.
@@ -2013,6 +2085,7 @@ struct PosterCard: View {
     }
     /// The title heights of the grid's rows, when the grid levels them (`levelsPosterTitles`), and this card's row.
     @Environment(\.posterTitleRows) private var titleRows
+    @Environment(\.fullPosterTitles) private var fullTitles
     @State private var titleRow: Int?
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -2055,7 +2128,9 @@ struct PosterCard: View {
             // title too long for two lines is still cut in the middle, not at the tail: the season number usually sits
             // at the end of the title (#3244). Leading, because a button centres its label's wrapped lines.
             Text(name).font(Self.titleFont).foregroundStyle(.primary)
-                .lineLimit(2).truncationMode(.middle).multilineTextAlignment(.leading)
+                .lineLimit(PosterTitlePreference.lineLimit(fullTitles: fullTitles))
+                .fixedSize(horizontal: false, vertical: fullTitles)
+                .truncationMode(.middle).multilineTextAlignment(.leading)
                 #if os(tvOS)
                 .modifier(FocusedTitleScroll(name: name, font: Self.titleFont, enabled: scrollsLongTitle))
                 #endif

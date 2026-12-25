@@ -31,6 +31,7 @@ enum MenuIcon {
         "film.stack": "film",
         "antenna.radiowaves.left.and.right": "radio-tower",
         "arrow.clockwise": "rotate-cw",
+        "arrow.triangle.2.circlepath": "rotate-cw",
         "arrow.counterclockwise": "rotate-ccw",
         "arrow.down": "arrow-down",
         "arrow.down.circle": "circle-arrow-down",
@@ -144,8 +145,11 @@ enum MenuIcon {
         "square.and.pencil": "square-pen",
         "square.grid.2x2": "layout-grid",
         "square.grid.3x3": "grid-3x3",
+        "square.grid.4x3.fill": "grid-3x3",
+        "rectangle.grid.1x2": "rectangle-horizontal",
         "square.stack": "layers",
         "square.stack.3d.down.right": "layers",
+        "star": "star",
         "star.slash": "star-off",
         "stop.fill": "stop",
         "sun.max": "sun",
@@ -169,7 +173,8 @@ enum MenuIcon {
     static var editWatchNow: Image { toolbarImage("slider.horizontal.3") }
 
     /// A toolbar button's picture. On the Mac, SwiftUI draws a custom symbol named by `Image(_:)` as nothing in the
-    /// window's toolbar, only the button's empty glass circle (#8138, #8204; macOS 27), while the same symbol handed
+    /// window's toolbar, only the button's empty glass circle (#8138, #8204; macOS 27), and macOS 15 quits the app
+    /// ("requested a variant from a symbol that wasn't found in the asset catalog", #8911), while the same symbol handed
     /// over as an NSImage draws as the SF Symbols beside it do. Toolbars only: as an NSImage the symbol keeps its own
     /// size instead of following `.font`, which pictures in a page rely on.
     static func toolbarImage(_ symbol: String) -> Image {
@@ -215,6 +220,12 @@ extension Label where Title == Text, Icon == Image {
     @_disfavoredOverload
     init<S: StringProtocol>(_ title: S, menuIcon symbol: String) {
         self.init { Text(title) } icon: { MenuIcon.image(symbol) }
+    }
+
+    /// The label of a button or menu that sits in a page's toolbar itself (`MenuIcon.toolbarImage`), not of an item
+    /// inside such a menu.
+    init<S: StringProtocol>(_ title: S, toolbarIcon symbol: String) {
+        self.init { Text(title) } icon: { MenuIcon.toolbarImage(symbol) }
     }
 }
 
