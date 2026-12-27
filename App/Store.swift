@@ -148,7 +148,7 @@ enum FileImportOutcome: Sendable { case imported, failed, cancelled }
             } else {
                 lineFallback.reset()
             }
-            if let playing { rememberLiveChannel(playing) }
+            if let playing { rememberLiveChannel(playing); countRecentLive(playing); loadRoomsAhead(of: playing) }
         }
     }
     /// Set while a listening source's episode goes to the video player on purpose.
@@ -162,13 +162,75 @@ enum FileImportOutcome: Sendable { case imported, failed, cancelled }
     private(set) var liveGuide: LiveGuide?
     /// Plays a live channel picked from `lineup`, with its playlist's guide.
     /// `source`: the playlist the list is, whose channel Play Last Channel opens next time (#3985).
-    func watch(_ channel: Channel, in lineup: LiveLineup, guide: LiveGuide? = nil, source: LiveSource? = nil) {
+    /// `shelf`: the list is the viewer's own (the favorites or the recent channels), not where channels come from.
+    func watch(_ channel: Channel, in lineup: LiveLineup, guide: LiveGuide? = nil, source: LiveSource? = nil, shelf: LiveShelf? = nil) {
+        if shelf == nil { liveBase = LiveBase(lineup: lineup, guide: guide, source: source) }
+        liveShelf = shelf
         liveLineup = lineup
         liveGuide = guide
         liveLineupSource = source?.id
         playing = channel
         refreshLiveLineIndex()
     }
+    /// The viewer's own lists of channels, which the player's channel list always offers beside the playlists (#10109).
+    enum LiveShelf: String, CaseIterable, Identifiable {
+        case favorites, recents
+        var id: String { rawValue }
+        var title: String { L10n.text(self == .favorites ? "Favorites" : "Recent Channels") }
+        var symbol: String { self == .favorites ? "heart.fill" : "clock.arrow.circlepath" }
+    }
+    /// Which of them `liveLineup` is.
+    private(set) var liveShelf: LiveShelf?
+    struct LiveBase { let lineup: LiveLineup, guide: LiveGuide?, source: LiveSource? }
+    /// The playlist or the rooms last watched from. It stays while a favorite or a recent channel plays, so the channel
+    /// list still leads back to it.
+    private(set) var liveBase: LiveBase?
+    /// The channels on a shelf now, whatever platform or playlist they are from.
+    func channels(on shelf: LiveShelf) -> [Channel] {
+        shelf == .favorites ? favorites.liveChannels : recentLive.map(\.channel)
+    }
+    /// Plays a channel of a shelf with the rest of it to switch through. The recent channels keep the order they were
+    /// picked in while they play, or Next Channel would go back and forth between two.
+    func watch(_ channel: Channel, on shelf: LiveShelf) {
+        let keeps = shelf == .recents && liveShelf == shelf && playing != nil && liveLineup?.position(of: channel) != nil
+        guard !keeps else { playing = channel; return }
+        watch(channel, in: LiveLineup(title: shelf.title, channels: channels(on: shelf)), shelf: shelf)
+    }
+    /// The list the channel plays from, even one of a single channel.
+    func openLineup(for channel: Channel) -> LiveLineup? {
+        guard channel.replay == nil, let liveLineup, liveLineup.position(of: channel) != nil else { return nil }
+        return liveLineup
+    }
+
+    /// The channels watched lately (`RecentLiveChannels`), without those of playlists removed or hidden since.
+    var recentLive: [LastLiveChannel] {
+        _ = recentLiveChanges
+        let list = RecentLiveChannels.load(from: Profiles.shared.currentDefaults)
+        guard list.contains(where: { !$0.source.isEmpty }) else { return list }
+        let sources = Set(liveSources.map(\.id))
+        return list.filter { $0.source.isEmpty || sources.contains($0.source) }
+    }
+    private var recentLiveChanges = 0
+    @ObservationIgnored private var recentLiveTask: Task<Void, Never>?
+    func removeRecentLive(_ channel: Channel? = nil) {
+        let defaults = Profiles.shared.currentDefaults
+        RecentLiveChannels.save(channel.map { gone in RecentLiveChannels.load(from: defaults).filter { $0.channel.id != gone.id } } ?? [], to: defaults)
+        recentLiveChanges += 1
+    }
+    /// Counts a live channel as watched once it has played for a moment.
+    private func countRecentLive(_ channel: Channel) {
+        recentLiveTask?.cancel()
+        guard channel.replay == nil, Incognito.remembers, liveLineup?.position(of: channel) != nil || LiveCatalog.isRoomAddress(channel.url) else { return }
+        let source = liveShelf == nil && liveLineup?.position(of: channel) != nil ? liveLineupSource ?? "" : ""
+        recentLiveTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(RecentLiveChannels.settles))
+            guard let self, !Task.isCancelled, self.playing?.id == channel.id, Incognito.remembers else { return }
+            let defaults = Profiles.shared.currentDefaults
+            RecentLiveChannels.save(RecentLiveChannels.adding(LastLiveChannel(source: source, channel: channel), to: RecentLiveChannels.load(from: defaults)), to: defaults)
+            self.recentLiveChanges += 1
+        }
+    }
+
     /// The playlist `liveLineup` is (`LiveSource.id`); nil for the favorites and a search's list.
     @ObservationIgnored private(set) var liveLineupSource: String?
     /// Keeps a playlist's channel as it starts, and each one switched to in the player, for Play Last Channel (#3985).
@@ -179,8 +241,25 @@ enum FileImportOutcome: Sendable { case imported, failed, cancelled }
     }
     /// Plays a favorite live channel with the other favorite channels to switch through, wherever it was picked: the
     /// Live page, Watch Now or the Favorites page (#1172).
-    func watchFavorite(_ channel: Channel) {
-        watch(channel, in: LiveLineup(title: L10n.text("Favorites"), channels: favorites.liveChannels))
+    /// `rooms`: the platform's rooms it was picked among, which the channel list keeps a tap away.
+    func watchFavorite(_ channel: Channel, among rooms: LiveLineup? = nil) {
+        if let rooms { liveBase = LiveBase(lineup: rooms, guide: nil, source: nil) }
+        watch(channel, on: .favorites)
+    }
+    /// The list with its platform's next page of rooms, where it is playing too (#10093); nil when there are no more.
+    @discardableResult func loadMoreRooms(in lineup: LiveLineup) async -> LiveLineup? {
+        guard let pager = lineup.more else { return nil }
+        let fresh = await pager.next(after: lineup.channels)
+        guard !fresh.isEmpty else { return nil }
+        let longer = lineup.adding(fresh)
+        if let base = liveBase, base.lineup.more === pager { liveBase = LiveBase(lineup: longer, guide: base.guide, source: base.source) }
+        if liveShelf == nil, liveLineup?.more === pager { liveLineup = longer }
+        return longer
+    }
+    /// Next Channel goes on to the next page rather than back to the first room.
+    private func loadRoomsAhead(of channel: Channel) {
+        guard liveShelf == nil, let lineup = liveLineup, lineup.more != nil, let at = lineup.position(of: channel), at >= lineup.channels.count - 3 else { return }
+        Task { await loadMoreRooms(in: lineup) }
     }
     /// The guide of the list the channel was picked from.
     func guide(for channel: Channel) -> LiveGuide? {
@@ -416,6 +495,19 @@ enum FileImportOutcome: Sendable { case imported, failed, cancelled }
         }
         // RSS is on the Sources page now (Sources › RSS); like Cloud Files, the section stays only so saved values read.
         hidden.append(.rss)
+        return Self.withListeningPages(hidden, audiobooks: hasAudiobooks)
+    }
+    /// Whether the Audiobooks page has anything to show: an audiobook on the bookshelf (#8044), or an audiobook source
+    /// to browse from it (#10045). `hiddenSections` asks this, so it can't ask back whether Novels is hidden.
+    var hasAudiobooks: Bool {
+        NovelLibrary.shown(NovelStore.shared.shelf).contains(where: \.book.isAudio) || !NovelStore.shared.audioExplorable.isEmpty
+    }
+    /// The listening pages go with the section they belong to: Podcasts with Music, Audiobooks with Novels, and
+    /// Audiobooks stays out too while there are none.
+    private nonisolated static func withListeningPages(_ hidden: [AppSection], audiobooks: Bool = true) -> [AppSection] {
+        var hidden = hidden
+        if hidden.contains(.music), !hidden.contains(.podcasts) { hidden.append(.podcasts) }
+        if !audiobooks || hidden.contains(.novels), !hidden.contains(.audiobooks) { hidden.append(.audiobooks) }
         return hidden
     }
     /// Whether Novels is kept out of the tab bar and More. A subscription that only offers book source
@@ -429,7 +521,8 @@ enum FileImportOutcome: Sendable { case imported, failed, cancelled }
     /// off in Settings › Appearance & Tab Bar › Hide or Show Sections on iOS (#8740). The tab order keeps them,
     /// so one switched back on returns to the place it had.
     var hiddenSections: [AppSection] {
-        automaticHiddenSections + userHiddenSections.filter { !automaticHiddenSections.contains($0) }
+        let automatic = automaticHiddenSections
+        return Self.withListeningPages(automatic + userHiddenSections.filter { !automatic.contains($0) })
     }
     /// Where the viewer's own section switches are kept: comma-separated `AppSection` raw values, per device as the
     /// phone's tab order is — a Mac or Apple TV layout is unlike the phone's, and Apple TV has its own in Settings ›
@@ -444,6 +537,11 @@ enum FileImportOutcome: Sendable { case imported, failed, cancelled }
             let sections = userHiddenSections.subtracting([.settings, .festival])
             UserDefaults.standard.set(sections.map(\.rawValue).sorted().joined(separator: ","), forKey: Self.userHiddenSectionsKey)
         }
+    }
+    /// Whether Music's library lists Audiobooks: as the section, but for one on the shelf also while Novels is hidden.
+    var hasAudiobooksPage: Bool {
+        NovelLibrary.shown(NovelStore.shared.shelf).contains(where: \.book.isAudio)
+            || !hiddenSections.contains(.novels) && !NovelStore.shared.audioExplorable.isEmpty
     }
     /// The open profile's defaults: the main defaults for the main profile.
     private var defaults: UserDefaults
@@ -819,6 +917,7 @@ enum FileImportOutcome: Sendable { case imported, failed, cancelled }
         cancelEpisodeSelection(); cancelResume()
         nextAheadTask?.task.cancel(); nextAheadTask = nil; nextAhead = nil
         precacheTask?.cancel(); precacheTask = nil; precacheFor = nil; precacheNeedsSignIn = nil; precacheProgressOwner = nil
+        recentLiveTask?.cancel(); liveBase = nil; liveShelf = nil
         liveLineup = nil; liveGuide = nil; playbackCatalog = nil; filesFolder = nil; watchPageScopes = []; fullScreenPlayers = 0; episodeError = nil
         // The main profile's last changes go up before iCloud stops listening to it.
         if profile.isMain { cloudSync?.flushPending() }
@@ -2180,14 +2279,14 @@ enum FileImportOutcome: Sendable { case imported, failed, cancelled }
     static let backupSettings: [String: BackupValue.Kind] = [
         "app.appearance": .string, DanmakuPreference.key: .bool, VideoEnhancement.upscaleKey: .bool, VideoEnhancement.smoothKey: .bool,
         VideoEnhancement.hdrKey: .bool, TMDBMatch.key: .bool, MetadataProxy.key: .bool, ErrorReports.key: .bool, PlaybackSkipLookup.enabledKey: .bool, PlaybackInfo.key: .bool,
-        DolbyVisionFEL.key: .bool,
+        DolbyVisionFEL.key: .bool, ObjectAudio.key: .bool,
         // General and appearance
         "iconStyle": .string, "colorTheme": .string, "showsMediaBadges": .bool, MediaBadgeSetting.hiddenKey: .string, "content.appScript": .bool,
         CoverShapePreference.key: .string, HeroTintPreference.key: .bool, PosterTitlePreference.key: .bool,
         "subscriptions.autoUpdateInterval": .int, "followUpdateAlertsEnabled": .bool, "showsHistoryFileDetails": .bool, "live.onAirBadges": .bool,
         WatchNowHeroTitle.key: .string, BaiduQuality.key: .string,
         // The Music page's Edit Layout (#9128)
-        MusicHomeSection.orderKey: .string, MusicHomeSection.hiddenKey: .string,
+        MusicHomeSection.orderKey: .string, MusicHomeSection.hiddenKey: .string, MusicBrowse.hiddenShelvesKey: .string,
         // Discover's Edit Layout (#6890)
         "discover.sectionOrder": .string, "discover.hiddenSections": .string, "discover.doubanShown": .bool,
         "discover.doubanMoviesShown": .bool, "discover.doubanSeriesShown": .bool, "discover.doubanVarietyShown": .bool,
@@ -2252,7 +2351,7 @@ enum FileImportOutcome: Sendable { case imported, failed, cancelled }
                 continue
             }
             // The Music page's Edit Layout (#9128), outside the catalog too. Names it doesn't know are left out as it is read.
-            if key == MusicHomeSection.orderKey || key == MusicHomeSection.hiddenKey {
+            if key == MusicHomeSection.orderKey || key == MusicHomeSection.hiddenKey || key == MusicBrowse.hiddenShelvesKey {
                 if case .string = value { accepted[key] = value } else { refused.insert(key) }
                 continue
             }
@@ -3577,9 +3676,9 @@ extension Store {
             if CloudFiles.isGone(context.episodeID, from: files) {
                 return self.cloudFileGone(channel, name: context.episodeName, stoppedAt: entry.position)
             }
-            let kind = CloudFile.kind(of: context.episodeName)
+            let kind = CloudFile.kind(of: context.episodeName), named = CloudFiles.renamed(files, like: context.episodeName)
             self.filesFolder = CloudFilesFolder(drive: drive, id: context.videoID, name: context.videoName,
-                                                files: files.filter { $0.kind == kind && drive.plays($0) },
+                                                files: named.filter { $0.kind == kind && drive.plays($0) },
                                                 subtitles: CloudFiles.subtitles(files, in: drive))
         }
     }

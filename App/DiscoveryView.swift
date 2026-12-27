@@ -2127,39 +2127,44 @@ struct RecommendationsView: View {
     }
 
     #if !os(tvOS)
-    /// The chosen source as a capsule that opens it, and a switch beside it that opens the Sources page to choose another.
+    /// The chosen source as a capsule that switches to another, and Details beside it opening the source's
+    /// own page: the name used to open the page and switching sat beside it as a bare icon, so the first
+    /// button did not do what its name promised (#9918, as the comics page's in #9914).
     private func sourcePickerButton(_ site: Site) -> some View {
         HStack(spacing: 8) {
-            sourceNameButton(site)
             Button { pickSource(site) } label: {
-                Image(systemName: "arrow.left.arrow.right").font(.subheadline.weight(.semibold))
-                    .frame(width: SourceStrip.controlSize, height: SourceStrip.controlSize)
-                    .glassOrFill(.regular.interactive(), Color.primary.opacity(0.06), in: Circle())
-                    .contentShape(Circle())
+                HStack(spacing: 6) {
+                    Text(site.name).lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                }
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 14).frame(height: SourceStrip.controlSize)
+                .glassOrFill(.regular.interactive(), Color.primary.opacity(0.06), in: Capsule())
+                .contentShape(Capsule())
             }
             .buttonStyle(.plain)
+            .layoutPriority(1)
+            .contextMenu { sourceActions(site) }
             .accessibilityLabel(L10n.text("Recommendation Source"))
+            .accessibilityValue(site.name)
             .accessibilityIdentifier("recommendations.switch")
             #if os(macOS)
             .help(L10n.text("Recommendation Source"))
             #endif
-        }
-    }
-
-    private func sourceNameButton(_ site: Site) -> some View {
-        Button { openSite(site) } label: {
-            HStack(spacing: 6) {
-                Text(site.name).lineLimit(1)
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Button { openSite(site) } label: {
+                HStack(spacing: 6) {
+                    Text(L10n.text("Details")).lineLimit(1)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                }
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 14).frame(height: SourceStrip.controlSize)
+                .glassOrFill(.regular.interactive(), Color.primary.opacity(0.06), in: Capsule())
+                .contentShape(Capsule())
             }
-            .font(.subheadline.weight(.semibold))
-            .padding(.horizontal, 14).frame(height: SourceStrip.controlSize)
-            .glassOrFill(.regular.interactive(), Color.primary.opacity(0.06), in: Capsule())
-            .contentShape(Capsule())
+            .buttonStyle(.plain)
+            .fixedSize()
+            .accessibilityIdentifier("recommendations.open")
         }
-        .buttonStyle(.plain)
-        .contextMenu { sourceActions(site) }
-        .accessibilityIdentifier("recommendations.open")
     }
     #endif
 
@@ -2607,9 +2612,15 @@ struct SourceStrip: View {
     var offersEndJump = false
     var vertical = false
     var compactVertical = false
+    /// Every chip at once, on as many lines as they need.
+    var wraps = false
+    /// Told whether the row holds more than fits.
+    var overflows: ((Bool) -> Void)? = nil
 
     var body: some View {
-        if vertical {
+        if wraps {
+            MangaFlow(spacing: 6) { chips }.padding(.vertical, 4)
+        } else if vertical {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 6) { chips }
@@ -2624,13 +2635,13 @@ struct SourceStrip: View {
                 }
             }
         } else {
-            horizontalStrip
+            horizontalStrip.modifier(PlayerPanelStripPlace())
         }
     }
 
     private var horizontalStrip: some View {
         ScrollStrip(scrollTo: selection, leftLabel: "Scroll sources left", rightLabel: "Scroll sources right",
-                    jumpEndID: offersEndJump ? items.last?.id : nil) {
+                    jumpEndID: offersEndJump ? items.last?.id : nil, overflows: overflows) {
             Group {
                 // Global Search's row holds a chip for every source still being asked: with several hundred sources a
                 // plain stack built and laid out all of them each time sources answered, which kept the main thread busy
@@ -2739,6 +2750,7 @@ struct ScrollStrip<Content: View>: View {
     var overlayArrows = false
     var arrowCenter: CGFloat?
     let jumpEndID: String?
+    var overflows: ((Bool) -> Void)?
     let content: Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(macOS)
@@ -2750,13 +2762,14 @@ struct ScrollStrip<Content: View>: View {
 
     init(scrollTo: String? = nil, leftLabel: String = "Scroll left", rightLabel: String = "Scroll right",
          overlayArrows: Bool = false, arrowCenter: CGFloat? = nil,
-         jumpEndID: String? = nil, @ViewBuilder content: () -> Content) {
+         jumpEndID: String? = nil, overflows: ((Bool) -> Void)? = nil, @ViewBuilder content: () -> Content) {
         self.scrollTo = scrollTo
         self.leftLabel = leftLabel
         self.rightLabel = rightLabel
         self.overlayArrows = overlayArrows
         self.arrowCenter = arrowCenter
         self.jumpEndID = jumpEndID
+        self.overflows = overflows
         self.content = content()
     }
 
@@ -2846,6 +2859,7 @@ struct ScrollStrip<Content: View>: View {
                     .accessibilityIdentifier("search.jumpToLastSource")
                 }
             }
+            .onChange(of: edges.leading || edges.trailing) { _, more in overflows?(more) }
             .onAppear {
                 guard let scrollTo else { return }
                 #if os(macOS)

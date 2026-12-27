@@ -43,19 +43,12 @@ enum MusicPlayerSkin: String, CaseIterable, Identifiable, Sendable {
 @MainActor @Observable final class MusicSkinAccess {
     static let shared = MusicSkinAccess()
     private(set) var showing = MusicPlayerSkin.standard
-    #if os(iOS)
-    /// The style at presentation time. Changing style inside Now Playing must not replace its presentation (#5167).
-    private(set) var openingSkin = MusicPlayerSkin.standard
-    #endif
     @ObservationIgnored private var open = false
 
     func opened() {
         open = true
         let saved = UserDefaults.standard.string(forKey: MusicPlayerSkin.key) ?? ""
         showing = MusicPlayerSkin(rawValue: saved) ?? .standard
-        #if os(iOS)
-        openingSkin = showing
-        #endif
     }
 
     func closed() { open = false }
@@ -1354,7 +1347,7 @@ struct MusicGlassTV: View {
             HStack {
                 Text(MusicTime.text(elapsed))
                 Spacer()
-                Text("-" + MusicTime.text(max(0, total - elapsed)))
+                Text(total > 0 ? MusicTime.text(total) : "--:--")
             }
             .font(.system(size: 22, weight: .medium)).monospacedDigit().foregroundStyle(.white.opacity(0.6))
             .padding(.top, 10)

@@ -418,7 +418,12 @@ struct NovelChapterList: View {
             let saved = await NovelBooks.shared.savedIndexes(book, chapters: chapters)
             let indexes = Array(chapters.indices.filter { $0 >= start && !chapters[$0].isVolume && !saved.contains($0) }.prefix(50))
             if !indexes.isEmpty {
-                await download(indexes) { done, total in downloadProgress = (done, total) }
+                await NovelStore.shared.trackDownload(name: book.name) { report in
+                    await download(indexes) { done, total in
+                        downloadProgress = (done, total)
+                        report(done, total)
+                    }
+                }
             }
             savedCount = await NovelBooks.shared.savedCount(book, chapters: chapters)
             downloading = false
@@ -721,11 +726,13 @@ struct NovelChapterGrid: View {
                                 Rectangle().fill(.primary.opacity(0.12)).frame(height: 0.5)
                             }
                             .foregroundStyle(.secondary)
-                            .padding(.top, 22).padding(.bottom, 6)
+                            .padding(.horizontal, 12).padding(.top, 22).padding(.bottom, 6)
                         }
                     }
                 }
             }
+            // The titles in line with the heading; a cell's plate reaches past them.
+            .padding(.horizontal, -12)
         }
         .task(id: chapters.count) {
             sections = NovelChapterNumbers.sections(chapters)
@@ -739,7 +746,7 @@ struct NovelChapterGrid: View {
 
     private var heading: some View {
         HStack(alignment: .center, spacing: 10) {
-            Text(L10n.text("Chapters")).font(.title3.weight(.bold))
+            Text(L10n.text("Chapters")).font(.system(size: DiscoverLayout.heading, weight: .semibold))
             Text("\(count)").font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
             if count > 1 {
                 Button { withAnimation(.smooth(duration: 0.4)) { newestFirst.toggle() } } label: {
@@ -809,10 +816,11 @@ private struct NovelChapterCell: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 0) {
-                if numberWidth > 0 {
-                    Text(row.number ?? "").font(.callout.monospacedDigit())
+                // A chapter without a number (a notice, a foreword) starts where the numbers do.
+                if numberWidth > 0, let number = row.number {
+                    Text(number).font(.callout.monospacedDigit())
                         .foregroundStyle(isCurrent ? AnyShapeStyle(Brand.onAccent.opacity(0.75)) : AnyShapeStyle(.tertiary))
-                        .frame(width: numberWidth, alignment: .trailing)
+                        .frame(width: numberWidth, alignment: .leading)
                         .padding(.trailing, 12)
                 }
                 Text(ContentText.display(row.title)).font(.body.weight(isCurrent ? .semibold : .regular)).lineLimit(1)
@@ -956,9 +964,9 @@ struct NovelChapterTVGrid: View {
         let isCurrent = row.index == current
         let isRead = current.map { row.index < $0 } ?? false
         return HStack(spacing: 0) {
-            if numberWidth > 0 {
-                Text(row.number ?? "").font(.callout.monospacedDigit()).foregroundStyle(.tertiary).lineLimit(1)
-                    .frame(width: numberWidth, alignment: .trailing).padding(.trailing, 20)
+            if numberWidth > 0, let number = row.number {
+                Text(number).font(.callout.monospacedDigit()).foregroundStyle(.tertiary).lineLimit(1)
+                    .frame(width: numberWidth, alignment: .leading).padding(.trailing, 20)
             }
             Text(ContentText.display(row.title)).font(.callout.weight(isCurrent ? .bold : .regular)).lineLimit(1)
                 .foregroundStyle(Color.primary.opacity(isRead && !isCurrent ? 0.5 : 1))
@@ -1105,8 +1113,11 @@ struct NovelDownloadSheet: View {
         downloadProgress = (0, indexes.count)
         let book = model.book, chapters = model.displayChapters
         Task { @MainActor in
-            _ = await NovelBooks.shared.downloadChapters(book, chapters: chapters, indexes) { done, total in
-                downloadProgress = (done, total)
+            await NovelStore.shared.trackDownload(name: book.name) { report in
+                _ = await NovelBooks.shared.downloadChapters(book, chapters: chapters, indexes) { done, total in
+                    downloadProgress = (done, total)
+                    report(done, total)
+                }
             }
             let saved = await savedChapters()
             offline = saved

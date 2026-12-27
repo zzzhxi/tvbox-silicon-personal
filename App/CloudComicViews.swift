@@ -70,7 +70,7 @@ private struct CloudComicReader: ViewModifier {
                 chapter = details.chapters.firstIndex { $0.id == progress.chapterID } ?? 0
                 page = progress.page
             }
-            reading = MangaReading(comic: details.comic, chapters: details.chapters, chapter: chapter, page: page)
+            reading = MangaReading(comic: details.comic, chapters: details.chapters, chapter: chapter, page: page, groupEnds: details.groupEnds)
         } catch is CancellationError {
         } catch {
             Diagnostics.shared.failure("comics", "open", error)
@@ -128,7 +128,7 @@ private struct CloudComicRow: View {
     var body: some View {
         HStack(spacing: 14) {
             Color.clear.frame(width: width, height: width * 4 / 3)
-                .overlay { MangaCover(source: progress.comic.sourceKey, url: progress.comic.cover) }
+                .overlay { MangaCover(source: progress.comic.sourceKey, url: progress.comic.cover, title: progress.comic.title) }
                 .clipShape(RoundedRectangle(cornerRadius: width * 0.18, style: .continuous))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {

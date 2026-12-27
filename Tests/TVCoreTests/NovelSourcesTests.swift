@@ -166,6 +166,16 @@ import Testing
     #expect(NovelExploreKind.groups(lists.filter { $0.wrap == nil }).count == 1)
 }
 
+/// A list with a line of its own heads the ones after it: 起点中文's genres, each repeating 签约榜, 畅销榜… under it.
+@Test func novelExploreKindsBranch() {
+    func kind(_ title: String, full: Bool = false) -> NovelExploreKind { NovelExploreKind(title: title, url: "/" + title, full: full ? true : nil) }
+    let kinds = [kind("最近更新"), kind("完本"), kind("玄幻", full: true), kind("东方玄幻"), kind("签约榜"), kind("奇幻", full: true), kind("签约榜")]
+    #expect(NovelExploreKind.branches(kinds) == [0..<1, 1..<2, 2..<5, 5..<7])
+    #expect(NovelExploreKind.branches([kind("玄幻", full: true), kind("东方玄幻")]) == nil)
+    #expect(NovelExploreKind.branches([kind("玄幻", full: true), kind("奇幻", full: true)]) == nil)
+    #expect(NovelExploreKind.branches(kinds.map { kind($0.title) }) == nil)
+}
+
 /// The shelf's new-chapter badge never counts more than the chapters after the reading place, nor below zero.
 @Test func novelNewChapterBadgeStaysWithinUnreadChapters() {
     #expect(NovelLibrary.ShelfBook.unreadNew(5, count: 85, chapterIndex: 10) == 5)
@@ -216,4 +226,17 @@ import Testing
     object["newSince"] = nil
     let saved = try JSONDecoder().decode(NovelLibrary.ShelfBook.self, from: JSONSerialization.data(withJSONObject: object))
     #expect(saved.newChapters == 1 && names([local, saved]) == ["local", "old"])
+}
+
+/// The Audiobooks page's sources (#10045): browsable audio sources only — a text source and a
+/// searchable-only audio source stay out.
+@Test func audioExplorableKeepsBrowsableAudioSources() {
+    func source(_ key: String, type: Int, explore: Bool) -> NovelSource {
+        NovelSource(object: ["bookSourceUrl": key, "bookSourceName": key, "bookSourceType": type,
+                             "searchUrl": "https://example.com/search",
+                             "exploreUrl": explore ? "https://example.com/explore" : ""])!
+    }
+    let sources = [source("audio", type: 1, explore: true), source("book", type: 0, explore: true),
+                   source("audio-search-only", type: 1, explore: false)]
+    #expect(NovelSource.audioExplorable(sources).map(\.key) == ["audio"])
 }

@@ -38,8 +38,8 @@ private struct MusicPlayerInset: ViewModifier {
                     // one (it is drawn there, not here), otherwise floating just above the bar.
                     if !MusicAccessory.used(compact: true) {
                         MusicMiniPlayer().frame(height: 56)
-                            .glassSurface(.regular.interactive(), in: Capsule())
-                            .padding(.horizontal, Layout.gutter).padding(.bottom, 8)
+                            .floatingBarGlass()
+                            .padding(.horizontal, FloatingTabBar.inUse ? FloatingTabBar.margin : Layout.gutter).padding(.bottom, 8)
                     }
                 } else if !(MusicAccessory.used(compact: true) && PhoneTabs.inUse(horizontal: sizeClass)) {
                     // Not on iPhone Duo's inner display: wide as an iPad, but with the phone's tab bar, whose strip is there
@@ -58,6 +58,39 @@ private struct MusicPlayerInset: ViewModifier {
         #endif
     }
 }
+
+/// The mini player inside a full-screen reader, where the tab bar and its accessory are covered:
+/// music kept playing while reading, but pausing or skipping meant leaving the book (#3465).
+/// It comes and goes with the reader's own controls, above their bottom bar, as the Mac's does: over the page
+/// it would hide the last lines for as long as one reads.
+#if os(iOS)
+struct ReaderMusicStrip: View {
+    @Environment(Store.self) private var store: Store?
+    var glass = GlassStyle.regular.interactive()
+    @State private var shown: Bool??
+    /// What it takes above the reader's bar.
+    static let height: CGFloat = 64
+
+    static func shows(_ store: Store?) -> Bool {
+        store.map { $0.music.showsStrip(videoPlaying: $0.playing != nil) } ?? false
+    }
+
+    var body: some View {
+        let shows: Bool? = Self.shows(store) ? true : nil
+        // Always there, so the strip's coming and going is heard.
+        VStack(spacing: 0) {
+            if (shown ?? shows) != nil {
+                MusicMiniPlayer(opensPlayer: false).frame(height: 56)
+                    .glassSurface(glass, in: Capsule())
+                    .frame(maxWidth: 560)
+                    .padding(.horizontal, 16).padding(.bottom, 8)
+                    .transition(ContinuousMotion.barTransition)
+            }
+        }
+        .lingers(shows, in: $shown)
+    }
+}
+#endif
 
 /// A spinner while a channel is found, bars while sound plays.
 /// In a fixed square: the symbols differ in width, and a row would shift as they change.
@@ -1398,6 +1431,12 @@ struct MusicSheet<Content: View>: View {
     let symbol: String
     @ViewBuilder var content: Content
     @Environment(\.dismiss) private var dismiss
+    #if os(macOS)
+    /// The appearance of the sheet's own window, which follows the system.
+    private static var windowScheme: ColorScheme {
+        NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .dark : .light
+    }
+    #endif
 
     var body: some View {
         #if os(macOS)
@@ -1415,6 +1454,11 @@ struct MusicSheet<Content: View>: View {
             content
         }
         .frame(minWidth: 480, minHeight: 420)
+        // Now Playing is always dark with white ink, and a sheet presented from it inherits both; the
+        // sheet's window follows the system instead, so in light appearance the labels came out white
+        // on white (#8407). Read the window's appearance back in.
+        // `AppColorScheme`, as `.primary` alone is the inherited white again.
+        .modifier(AppColorScheme(scheme: Self.windowScheme))
         #else
         NavigationStack {
             content
@@ -1456,10 +1500,13 @@ struct MusicLyricsTiming: View {
 }
 
 #if !os(tvOS)
-/// A thin bar that thickens while dragged, with elapsed and remaining time under it, as in Music.
+/// A thin bar that thickens while dragged, with elapsed and the song's whole length under it (#10047). A tap on the
+/// length counts down what is left instead, and back; the choice is kept.
 /// The position follows the finger and holds at the target until the seek lands.
 struct MusicScrubber: View {
     @Environment(Store.self) private var store
+    /// No dots: a dotted `@AppStorage` key doesn't redraw on iOS 17.
+    @AppStorage("musicShowsTimeLeft") private var showsTimeLeft = false
     @State private var dragging: Double?
     /// Where a drag began: the song's place on the bar and the finger's x. A drag moves from there by the finger's
     /// travel, as the video player's bar does, instead of jumping to where the finger landed (#2485); a tap still
@@ -1507,7 +1554,17 @@ struct MusicScrubber: View {
             HStack {
                 Text(MusicTime.text(position))
                 Spacer()
-                Text(total > 0 ? "-" + MusicTime.text(total - position) : "--:--")
+                let end = total <= 0 ? "--:--" : showsTimeLeft ? "-" + MusicTime.text(total - position) : MusicTime.text(total)
+                Button { showsTimeLeft.toggle() } label: {
+                    // Room for a thumb around the small digits, without moving anything.
+                    Text(end).padding(.leading, 24).padding(.vertical, 10).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, -24).padding(.vertical, -10)
+                .disabled(total <= 0)
+                .accessibilityLabel(L10n.text(showsTimeLeft ? "Time Left" : "Duration"))
+                .accessibilityValue(end)
+                .accessibilityIdentifier("music.timeLeft")
             }
             .font(.caption2.weight(.semibold)).monospacedDigit().foregroundStyle(.secondary)
         }
