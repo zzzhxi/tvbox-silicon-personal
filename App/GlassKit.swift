@@ -468,25 +468,25 @@ private struct DetailToolbarAppearance: NSViewRepresentable {
 
     final class Anchor: NSView {
         private var scheme: ColorScheme?
-        private weak var trackedWindow: NSWindow?
+        /// Held, not looked up again when the view goes: a window being closed takes its views apart while it is itself
+        /// going away, and forming a weak reference to it then ends the app (#10340).
+        private var controller: ToolbarAppearanceController?
         private var lastDetailRange: ClosedRange<CGFloat>?
 
         func setScheme(_ newScheme: ColorScheme?) {
             let changed = scheme != newScheme
             scheme = newScheme
             guard let window else { return }
-            trackedWindow = window
             let controller = ToolbarAppearanceController.forWindow(window)
+            self.controller = controller
             controller.update(token: ObjectIdentifier(self), anchor: self, scheme: newScheme)
             if changed || newScheme != nil { controller.scheduleSync() }
             if changed { controller.settle() }
         }
 
         func detach() {
-            if let window = trackedWindow ?? self.window {
-                ToolbarAppearanceController.forWindow(window).remove(token: ObjectIdentifier(self))
-            }
-            trackedWindow = nil
+            controller?.remove(token: ObjectIdentifier(self))
+            controller = nil
             lastDetailRange = nil
         }
 
@@ -498,9 +498,9 @@ private struct DetailToolbarAppearance: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard let window else { return }
-            trackedWindow = window
             lastDetailRange = nil
             let controller = ToolbarAppearanceController.forWindow(window)
+            self.controller = controller
             controller.update(token: ObjectIdentifier(self), anchor: self, scheme: scheme)
             controller.scheduleSync()
             controller.settle()
@@ -1883,10 +1883,21 @@ struct PosterImage: View {
     /// stayed a placeholder until the page was left and opened again (#9904).
     @State private var failed = false
     @State private var retries = 0
+    /// Data Saver (#5855): smaller TMDB artwork while the network is expensive. The round redraws covers
+    /// when the network changes kind, so a move from Wi-Fi to cellular takes effect without reopening a page.
+    @StoredSetting(DataSaver.key) private var dataSaver = false
+    @State private var networkRound = 0
     #if os(macOS)
     @Environment(\.displayScale) private var displayScale
     #endif
-    private var resource: PosterResource? { url.map { PosterResource(url: $0, headers: headers) } }
+    private var resource: PosterResource? {
+        _ = networkRound
+        return url.map {
+            // Asked only while the switch is on: the first question starts watching the network.
+            PosterResource(url: dataSaver ? DataSaver.artwork($0, enabled: true, expensive: MusicNetworkPath.shared.expensive) : $0,
+                           headers: headers)
+        }
+    }
     /// The cover the loader held when the task ran, kept here without drawing the view again. The loader's memory
     /// cache lets covers go (96 at most, and all of them when memory runs low or the app leaves the screen); a card
     /// that only read its cover there showed the placeholder from its next redraw on, since its task doesn't run
@@ -1946,6 +1957,9 @@ struct PosterImage: View {
         return artwork(drawn)
         .contentShape(.rect)
         .onAppear { if failed { retries += 1 } }
+        .onReceive(NotificationCenter.default.publisher(for: MusicNetworkPath.changed).receive(on: DispatchQueue.main)) { _ in
+            if dataSaver { networkRound += 1 }
+        }
         .onChange(of: failed ? PosterRetry.shared.round : 0) { before, _ in
             // From 0 it only just failed.
             if failed, before > 0 { retries += 1 }

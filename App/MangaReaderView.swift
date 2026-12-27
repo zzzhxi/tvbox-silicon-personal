@@ -378,16 +378,29 @@ import TVCore
         return decoded.last { $0.key == key }
     }
 
-    /// The page being read and the `count` after it, nearest first, each as the parts it shows as: for AI Coloring.
-    func piecesAhead(_ count: Int) -> [(url: String, part: MangaPiece.Part, page: Int)] {
-        let pages = currentPages, split = mode.singlePage && pagedSplit
-        guard pages.indices.contains(position.page) else { return [] }
-        return (position.page...min(pages.count - 1, position.page + count)).flatMap { page -> [(url: String, part: MangaPiece.Part, page: Int)] in
+    /// How many pages `page` is from the one being read, through the chapters a scrolled reader has one after another.
+    func pagesAway(chapter: Int, page: Int) -> Int? {
+        if chapter == position.chapter { return page - position.page }
+        guard !mode.singlePage, loaded.contains(where: { $0.index == chapter }) else { return nil }
+        if chapter == position.chapter + 1 { return currentPages.count - position.page + page }
+        return chapter == position.chapter - 1 ? page - pages(chapter).count - position.page : nil
+    }
+
+    /// The pages so many away from the one being read, in that order, each as the parts it shows as: for AI Coloring.
+    func pieces(_ away: [Int]) -> [(url: String, part: MangaPiece.Part, chapter: Int, page: Int, away: Int)] {
+        let split = mode.singlePage && pagedSplit, count = currentPages.count
+        return away.flatMap { away -> [(url: String, part: MangaPiece.Part, chapter: Int, page: Int, away: Int)] in
+            var chapter = position.chapter, page = position.page + away
+            if !mode.singlePage, count > 0 {
+                if page >= count { page -= count; chapter += 1 } else if page < 0 { chapter -= 1; page += pages(chapter).count }
+            }
+            let pages = pages(chapter)
+            guard pages.indices.contains(page) else { return [] }
             let url = pages[page]
             // Halves or whole isn't known until its shape is.
             if split, shapes[url] == nil { return [] }
-            guard split, MangaSpreads.isSpread(aspect: shapes[url].map(Double.init)) else { return [(url, .whole, page)] }
-            return (mode == .rightToLeft ? [MangaPiece.Part.right, .left] : [.left, .right]).map { (url, $0, page) }
+            guard split, MangaSpreads.isSpread(aspect: shapes[url].map(Double.init)) else { return [(url, .whole, chapter, page, away)] }
+            return (mode == .rightToLeft ? [MangaPiece.Part.right, .left] : [.left, .right]).map { (url, $0, chapter, page, away) }
         }
     }
 
@@ -520,24 +533,31 @@ struct MangaPageTint: ViewModifier {
     @State private var store = MangaStore.shared
     func body(content: Content) -> some View {
         let brightness = store.pageBrightness, warmth = min(1, max(-1, store.pageWarmth))
-        if abs(brightness - 1) < 0.001, abs(warmth) < 0.001 {
-            content
-        } else {
-            // Warm takes blue down, cool takes red down; a multiply can only darken, so brighter is a lift.
-            let dim = min(1, brightness), lift = max(0, brightness - 1) * 0.3
-            let red = dim * (1 - 0.18 * max(0, -warmth)), green = dim * (1 - 0.05 * abs(warmth)), blue = dim * (1 - 0.25 * max(0, warmth))
-            content.colorMultiply(Color(red: red, green: green, blue: blue)).brightness(lift)
-        }
+        // Always the same modifiers, even at the defaults (white multiply, no lift): swapping the branch as a
+        // slider crosses the default rebuilds every page image and flashes for a frame.
+        let dim = min(1, brightness), lift = max(0, brightness - 1) * 0.3
+        let red = dim * (1 - 0.18 * max(0, -warmth)), green = dim * (1 - 0.05 * abs(warmth)), blue = dim * (1 - 0.25 * max(0, warmth))
+        content.colorMultiply(Color(red: red, green: green, blue: blue)).brightness(lift)
     }
+}
+
+/// The sheets over the reader, one at a time.
+private enum MangaReaderSheet: Identifiable {
+    case chapters
+    #if !os(tvOS)
+    case adjustments
+    #endif
+    var id: Self { self }
 }
 
 /// Reads a comic full screen: vertical scroll (webtoons) or one page at a time in either direction.
 struct MangaReaderView: View {
     @State private var model: MangaReaderModel
     @State private var chrome = true
-    @State private var showsChapters = false
+    @State private var sheet: MangaReaderSheet?
     /// A chapter has been opening for over a second while another is on screen.
     @State private var slowOpen = false
+    @State private var opened = false
     @Environment(\.dismiss) private var dismiss
     #if os(macOS)
     @Environment(Store.self) private var store
@@ -591,7 +611,7 @@ struct MangaReaderView: View {
                 }
             }
             // The models' download, a failure with Try Again, and a moment's word once they're here.
-            MangaUpscaleModelBanner(colors: model.coloring.on)
+            MangaUpscaleModelBanner(colors: model.coloring.on, translates: model.translation.showing)
                 #if os(tvOS)
                 .padding(.bottom, chrome ? 190 : 48)
                 .allowsHitTesting(false)
@@ -620,7 +640,7 @@ struct MangaReaderView: View {
                     .animation(ContinuousMotion.settle, value: musicRoom)
                     .allowsHitTesting(false)
             }
-            MangaReaderChrome(model: model, visible: chrome, showsChapters: $showsChapters, close: close)
+            MangaReaderChrome(model: model, visible: chrome, showsChapters: chaptersBinding, adjustingPage: adjustmentsBinding, close: close)
         }
         .subtitleTranslation(active: model.translation.needsSession)
         .modifier(MangaColoringPrompts(coloring: model.coloring))
@@ -642,6 +662,7 @@ struct MangaReaderView: View {
         .onAppear { store.hidesSidebar = true }
         .onDisappear { store.hidesSidebar = false; store.readerChromeVisible = true }
         .onChange(of: chrome, initial: true) { _, shown in store.readerChromeVisible = shown }
+        .modifier(ReaderBarsAtPointer(shown: $chrome))
         #endif
         #if os(tvOS)
         // Back puts the bar away first, as in the player, then leaves. With no pages to read there is only leaving.
@@ -654,15 +675,26 @@ struct MangaReaderView: View {
         // From a scrolled page or one of the bar's own buttons; the paged readers answer it themselves.
         .onPlayPauseCommand { withAnimation(.smooth(duration: 0.2)) { chrome.toggle() } }
         #endif
-        .sheet(isPresented: $showsChapters) {
-            MangaChapterPicker(model: model) { index in showsChapters = false; Task { await model.open(index) } }
+        // One sheet at a time, on the reader itself rather than the chrome's menu: a sheet anchored in the
+        // fading chrome ghosted while the menu closed and the bars auto-hid under it, and two sheets would
+        // compete when Chapters is tapped behind Page Adjustments.
+        .sheet(item: $sheet) { sheet in
+            switch sheet {
+            #if !os(tvOS)
+            case .adjustments: MangaPageAdjustments().preferredColorScheme(.dark)
+            #endif
+            case .chapters: MangaChapterPicker(model: model) { index in self.sheet = nil; Task { await model.open(index) } }
+            }
         }
-        .task {
-            await model.open(start.chapter, page: start.page)
+        .task { await model.open(start.chapter, page: start.page); opened = true }
+        // The bars hide two seconds in, and again two seconds after Page Adjustments closes: while it is
+        // open the timer does not run, so closing it restarts the count instead of leaving the bars up.
+        .task(id: "\(opened)-\(hideTimer)") {
             try? await Task.sleep(for: .seconds(2))
             #if DEBUG
             if UserDefaults.standard.bool(forKey: "qaMangaChrome") { return }
             #endif
+            guard !Task.isCancelled, opened, !hideTimer else { return }
             withAnimation(.smooth) { chrome = false }
         }
         .task(id: model.opening) {
@@ -684,7 +716,10 @@ struct MangaReaderView: View {
         #endif
         #endif
         #if canImport(UIKit)
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in model.coloring.memoryLow() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            model.coloring.memoryLow()
+            Task { await MangaTextModel.shared.close() }
+        }
         #endif
         #if DEBUG
         .task { await MangaQA.translate(model) }
@@ -693,13 +728,16 @@ struct MangaReaderView: View {
         .environment(\.mangaChromeShown, chrome)
     }
 
-    @ViewBuilder private var pages: some View {
-        switch model.mode {
-        case .vertical: MangaVerticalReader(model: model)
-        case .horizontal: MangaHorizontalReader(model: model)
-        case .leftToRight, .rightToLeft: MangaPagedReader(model: model)
-        case .panels: MangaPanelReader(model: model)
+    private var pages: some View {
+        Group {
+            switch model.mode {
+            case .vertical: MangaVerticalReader(model: model)
+            case .horizontal: MangaHorizontalReader(model: model)
+            case .leftToRight, .rightToLeft: MangaPagedReader(model: model)
+            case .panels: MangaPanelReader(model: model)
+            }
         }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.coloring.viewport = $0 }
     }
 
     /// What the music's strip takes above the bottom bar: the notes over the bar stand above it.
@@ -708,6 +746,25 @@ struct MangaReaderView: View {
         ReaderMusicStrip.shows(musicStore) ? ReaderMusicStrip.height : 0
         #else
         0
+        #endif
+    }
+
+    private var hideTimer: Bool {
+        #if !os(tvOS)
+        sheet == .adjustments
+        #else
+        false
+        #endif
+    }
+
+    private var chaptersBinding: Binding<Bool> {
+        Binding(get: { sheet == .chapters }, set: { sheet = $0 ? .chapters : nil })
+    }
+    private var adjustmentsBinding: Binding<Bool> {
+        #if !os(tvOS)
+        Binding(get: { sheet == .adjustments }, set: { sheet = $0 ? .adjustments : nil })
+        #else
+        .constant(false)
         #endif
     }
 
@@ -968,7 +1025,9 @@ struct MangaVerticalReader: View {
         #if os(iOS)
         // The scrubber sits outside the pages' pinch zoom, in the quiet right margin (#8586).
         .overlay(alignment: .trailing) {
-            MangaScrollScrubber(controller: scrubber)
+            if MangaStore.shared.showsScrollScrubber {
+                MangaScrollScrubber(controller: scrubber)
+            }
         }
         #endif
         }
@@ -1930,13 +1989,12 @@ private struct MangaReaderChrome: View {
     let model: MangaReaderModel
     let visible: Bool
     @Binding var showsChapters: Bool
+    @Binding var adjustingPage: Bool
     let close: () -> Void
     @State private var store = MangaStore.shared
     /// How the comic was read before Panel by Panel.
     @State private var before: MangaReaderMode?
-    #if !os(tvOS)
-    @State private var adjustingPage = false
-    #else
+    #if os(tvOS)
     @FocusState private var playFocused: Bool
     @State private var asking: Task<Void, Never>?
     #endif
@@ -2084,7 +2142,6 @@ private struct MangaReaderChrome: View {
             .menuStyle(.button).buttonStyle(.plain).glassSurface(MangaReaderChrome.glass, in: Circle())
             .accessibilityLabel(L10n.text("Reading Mode"))
             .accessibilityValue(Text(model.mode.title))
-            .sheet(isPresented: $adjustingPage) { MangaPageAdjustments() }
             #if DEBUG
             // QA: -qaMangaAdjust 1 opens Page Adjustments once the reader is up.
             .task {
@@ -2280,6 +2337,9 @@ private struct MangaPageOptions: View {
             ))
         }
         #endif
+        // The vertical reader's right-edge scrubber (#10192): only that mode has one to hide.
+        Toggle(L10n.text("Scroll Scrubber"), menuIcon: "arrow.up.and.down", isOn: $store.showsScrollScrubber)
+            .disabled(model.mode != .vertical)
         Button(L10n.text("Page Adjustments"), menuIcon: "sun.max") { adjust() }
     }
 }
@@ -2412,6 +2472,44 @@ private struct MangaChapterPicker: View {
 }
 
 #if os(macOS)
+/// Brings a reader's controls up as the pointer reaches the top or the foot of the page, and puts them away once it has
+/// left. Only a click in the middle of the page did, which nothing says: after a page or two the window had no button left,
+/// not even its own, and quitting the app looked like the only way out (#10227).
+struct ReaderBarsAtPointer: ViewModifier {
+    @Binding var shown: Bool
+    /// A panel of the reader's own is open, which goes with the controls.
+    var inUse = false
+    @State private var height: CGFloat = 0
+    /// Shown by the pointer, not by a click: only then do they go by themselves.
+    @State private var byPointer = false
+    @State private var atEdge = false
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            .onContinuousHover { phase in
+                let edge = if case .active(let point) = phase { point.y < 90 || point.y > height - 130 } else { false }
+                if edge != atEdge { atEdge = edge }
+                if edge, !shown {
+                    byPointer = true
+                    withAnimation(.smooth(duration: 0.2)) { shown = true }
+                }
+            }
+            .onChange(of: shown) { _, shown in if !shown { byPointer = false } }
+            .task(id: [atEdge, inUse]) {
+                guard !atEdge, !inUse, byPointer else { return }
+                // A menu, a popover or a sheet opened from the controls would close with them.
+                repeat { guard (try? await Task.sleep(for: .seconds(1.2))) != nil else { return } } while Self.opened
+                guard byPointer else { return }
+                withAnimation(.smooth(duration: 0.2)) { shown = false }
+            }
+    }
+
+    private static var opened: Bool {
+        RunLoop.main.currentMode == .eventTracking || NSApp.windows.contains { $0.isVisible && ($0.isSheet || $0.className.contains("Popover")) }
+    }
+}
+
 /// Puts a reader's controls up in the window's title bar, lined up with the bottom bar, and hides the window's close,
 /// minimise and zoom buttons while they are up: with the toolbar hidden, macOS fades those in when the pointer comes near,
 /// over the bar's close button. The reader's own close button, Esc and Command-W still close it; the buttons come back

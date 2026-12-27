@@ -177,6 +177,7 @@ struct GlobalSearchView: View {
     @AppStorage("searchShowsActivity") private var showsActivity = false
     /// With this on, the chosen source chip is the whole search: the other sources are never asked (#3307).
     /// The choice carries over from search to search; it needs a chosen chip, so the button waits until one is.
+    @State private var pageID = UUID()
     @AppStorage(SearchModel.restrictsKey) private var restrictsToSource = false
     /// Whether the end of the results is on screen, so finished pages can ask for the next.
     @State private var endVisible = false
@@ -537,9 +538,9 @@ struct GlobalSearchView: View {
                 // so its back button can return to where the search came from (#5849).
                 swipeBackTo = (store.section == .more || sectionsInMore.contains(.search)) ? nil : store.sectionBeforeSearch
                 pageVisible = true
-                if let config = store.subscription { model.resumeSuspended(config: config) }
+                followVisibility()
             }
-            .onDisappear { endVisible = false; pageVisible = false; model.suspend() }
+            .onDisappear { pageVisible = false; followVisibility() }
             // Leaving the app suspends the search like leaving the page does: while the app stays
             // alive in the background (picture in picture, audio), its plugin calls kept asking
             // sources and draining the battery (#9088). Coming back to this page resumes it; a
@@ -947,6 +948,21 @@ struct GlobalSearchView: View {
     }
 
     #if !os(tvOS)
+    /// Resumes the search once this page is on screen, suspends it once it is covered, after the update that said so.
+    /// Done inside it, on iPad with the sidebar open each redrew the header, which had the page come and go again within
+    /// the same update, for ever: opening a result of a chosen source while the search ran froze the app (#10222, #10224).
+    private func followVisibility() {
+        Task { @MainActor in
+            if pageVisible {
+                model.page = pageID
+                if let config = store.subscription { model.resumeSuspended(config: config) }
+            } else {
+                endVisible = false
+                if model.page == pageID { model.suspend() }
+            }
+        }
+    }
+
     /// Jumping to the end is offered where getting there takes many swipes (#7898).
     private static let manySources = 12, manyResults = 60
 
@@ -2239,7 +2255,9 @@ struct RecommendationsView: View {
                 categoryChips(loadedSite).tvFocusSection()
             }
             if let category, let current = model.categories.first(where: { $0.id == category }), !current.filters.isEmpty {
-                CategoryFilterBar(filters: current.filters, choices: categoryFilters) { categoryFilters = $0 }.tvFocusSection()
+                CategoryFilterBar(filters: current.filters, choices: categoryFilters,
+                                  memoryKey: model.site.map { PinnedTabs.scope(site: $0, origin: config.origin) + "|" + current.id })
+                { categoryFilters = $0 }.tvFocusSection()
             }
             if category != nil, let loadedSite = model.site {
                 categoryContent(loadedSite)
@@ -2447,7 +2465,7 @@ struct RecommendationsView: View {
     /// the tvOS picker passes one that closes its sheet first.
     @ViewBuilder private func sourceActions(_ candidate: Site, leave: @escaping (@escaping () -> Void) -> Void = { $0() }) -> some View {
         HideSourceButton(site: candidate, origin: config.origin)
-        HideHistorySourceButton(site: candidate, origin: config.origin)
+        SourceHistoryMenu(site: candidate, origin: config.origin)
         WatchNowRowButton(site: candidate, origin: config.origin)
         Button {
             leave {
