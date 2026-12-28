@@ -1364,6 +1364,7 @@
 "Finding the live stream" = "라이브 스트림을 찾는 중";
 "Getting the file from the drive" = "드라이브에서 파일을 가져오는 중";
 "Repackaging the video for this device" = "이 기기에 맞게 비디오를 다시 패키징하는 중";
+"The video could not be converted for this device. Switch the player engine or try another line." = "이 기기에 맞게 동영상을 변환하지 못했습니다. 재생 엔진을 바꾸거나 다른 회선을 사용해 보세요.";
 "Reading the video" = "비디오를 읽는 중";
 "Preparing the cached video for this device · %lld%%" = "이 기기에 맞게 캐시된 비디오를 준비하는 중 · %lld%%";
 "Opening the cached video" = "캐시된 비디오를 여는 중";
@@ -2138,8 +2139,6 @@
 "Start Over" = "처음부터";
 "Hide Sources That Aren't Working (%lld)" = "작동하지 않는 소스 숨기기(%lld)";
 "Sources come from your subscriptions, so a source is hidden rather than deleted. To delete a whole subscription, open it in Settings." = "소스는 구독에서 가져오므로 삭제하지 않고 숨깁니다. 구독 전체를 삭제하려면 설정에서 해당 구독을 여세요.";
-"This Source Is Hidden" = "이 소스는 숨겨져 있음";
-"It stays out of Watch Now and search. Hidden sources are listed at the end of the Sources page." = "‘지금 보기’와 검색에 표시되지 않습니다. 숨긴 소스는 ‘소스’ 페이지 맨 아래에 표시됩니다.";
 
 /* Subtitle archives (#576 M1b) */
 "The archive is damaged." = "압축 파일이 손상되었습니다.";
@@ -2857,6 +2856,8 @@
 
 // Online intro and outro times, opt-in (#2653).
 "Look Up Intro and Outro Times Online" = "오프닝 및 엔딩 시간 온라인으로 찾기";
+"Detect Repeated Intros and Outros" = "반복되는 오프닝과 엔딩 감지";
+"Compares the sound of each episode's opening and ending on this device to find the part that repeats, from the second episode on, then skips it or shows a Skip button. Nothing is uploaded. Each episode's ends are read from the source once more, which uses extra data, so it doesn't run on cellular." = "이 기기에서 각 회차의 시작과 끝 소리를 비교해 두 번째 회차부터 반복되는 부분을 찾아 건너뛰거나 ‘건너뛰기’ 버튼을 표시합니다. 업로드되는 것은 없습니다. 각 회차의 시작과 끝을 소스에서 한 번 더 읽어 데이터가 추가로 사용되므로 셀룰러에서는 작동하지 않습니다.";
 "Looks up a TV episode's or movie's intro and outro times in TheIntroDB, IntroDB and TheOtherDB, which then learn what you play. Their times show a Skip button; they don't skip by themselves." = "TheIntroDB, IntroDB, TheOtherDB에서 TV 회차나 영화의 오프닝 및 엔딩 시간을 찾습니다. 이 서비스에는 재생 중인 콘텐츠가 전달됩니다. 찾은 시간에는 ‘건너뛰기’ 버튼만 표시되며 자동으로 건너뛰지 않습니다.";
 
 // What the online intro and outro lookup found (#2653).
@@ -4499,6 +4500,10 @@
 "Play Original Quality…" = "원본 화질로 재생…";
 "Quark TV Sign-In" = "Quark TV 로그인";
 "UC TV Sign-In" = "UC TV 로그인";
+"UC TV" = "UC TV";
+"Quark TV" = "Quark TV";
+"Original Quality TV Sign-Ins" = "원본 화질 TV 로그인";
+"Lets this subscription's JAR sources play original quality with your UC TV or Quark TV sign-in. Other sign-ins stay in the source's own Config Center." = "이 구독의 JAR 소스가 UC TV 또는 Quark TV 로그인으로 원본 화질을 재생할 수 있게 합니다. 다른 로그인은 소스 자체 설정 센터에서 합니다.";
 "Full Dolby Vision (FEL)" = "완전한 돌비 비전(FEL)";
 "Dolby Vision profile 7 with a full enhancement layer (FEL, the two-layer format of UHD Blu-ray discs) plays in AetherEngine with both layers put together, as it was graded, also when the Player Engine is Automatic. Off, only its base layer plays." = "돌비 비전 프로필 7의 풀 향상 레이어(FEL, UHD 블루레이의 2레이어 형식)를 AetherEngine에서 두 레이어를 합성해 원래 색보정대로 재생합니다. 재생 엔진이 '자동'일 때도 마찬가지입니다. 끄면 기본 레이어만 재생합니다.";
 "Lossless Atmos & DTS:X" = "무손실 Atmos 및 DTS:X";
@@ -5179,12 +5184,12 @@
 "T-shirts and Pro" = "티셔츠와 Pro";
 "T-Shirt" = "티셔츠";
 "T-Shirt + Pro" = "티셔츠 + Pro";
-"Worldwide shipping included" = "전 세계 무료 배송";
+"Free shipping in mainland China" = "중국 본토 무료 배송";
 "Every Pro feature, for life. After paying on ifdian, enter the order number in Settings › Account." = "모든 Pro 기능을 평생 사용하세요. ifdian에서 결제한 뒤 설정 › 계정에 주문 번호를 입력하세요.";
 "Buy Now" = "지금 구매";
 "You Have Pro" = "Pro 보유 중";
 "On Sale Soon" = "곧 판매 시작";
-"Save %@, worldwide shipping included" = "%@ 절약, 전 세계 무료 배송";
+"Save %@, free shipping in mainland China" = "%@ 절약, 중국 본토 무료 배송";
 "Pull it, or swipe to see the next one" = "당겨 보거나 밀어서 다음 상품 보기";
 "Show Back" = "뒷면 보기";
 "Show Front" = "앞면 보기";
@@ -5434,3 +5439,50 @@
 "The name is too long. Keep it under %lld characters." = "이름이 너무 깁니다. %lld자 이내로 입력하세요.";
 "This name isn't allowed. Choose another." = "사용할 수 없는 이름입니다. 다른 이름을 선택하세요.";
 "Enter a name with letters or numbers." = "글자나 숫자가 들어간 이름을 입력하세요.";
+"Plan to Watch" = "보고 싶음";
+"Finished Watching" = "다 봄";
+"Connect to Trakt" = "Trakt 연결";
+"Keep what you watch on Trakt, and see your watch history here." = "본 작품을 Trakt에 기록하고 여기에서 시청 기록을 확인하세요.";
+"Nothing watched yet. Movies and episodes show up here once you have seen most of one." = "아직 시청한 작품이 없습니다. 영화나 에피소드를 대부분 보면 여기에 표시됩니다.";
+"Trakt didn't answer. Your history will show when it does." = "Trakt가 응답하지 않습니다. 응답하면 기록이 표시됩니다.";
+"Connect Agents" = "다른 에이전트 연결";
+"Let Other Agents In" = "다른 에이전트 연결 허용";
+"Let agents such as Claude Code control Yingxia from your computer." = "Claude Code 같은 에이전트가 컴퓨터에서 映匣를 제어하게 합니다.";
+"Claude Code, Codex, Cursor and other agents can control Yingxia on this device: search, play, change settings and manage sources. They need no model set up here." = "Claude Code, Codex, Cursor 등의 에이전트가 이 기기의 映匣를 제어할 수 있습니다. 검색, 재생, 설정 변경, 소스 관리가 가능합니다. 여기에서 모델을 설정할 필요는 없습니다.";
+"An agent's changes are asked about on this device. When this is off, they aren't until Yingxia closes; removing things and overwriting scripts always is." = "에이전트가 변경하기 전에 이 기기에서 확인합니다. 끄면 映匣를 종료할 때까지 확인하지 않습니다. 삭제와 스크립트 덮어쓰기는 항상 확인합니다.";
+"Leave this page open and you can use other apps: the agent stays connected, which uses more battery." = "이 페이지를 열어 두면 다른 앱을 사용해도 에이전트 연결이 유지됩니다. 배터리는 더 많이 사용됩니다.";
+"Activity" = "활동";
+"All Activity" = "모든 활동";
+"Nothing Yet" = "아직 없음";
+"The last 20 things agents did since Yingxia opened." = "Yingxia를 연 뒤 에이전트가 한 최근 작업 20개입니다.";
+"For MCP clients that take an address: send the key as a bearer token. The prompt needs none of this." = "주소를 입력하는 MCP 클라이언트용입니다. 키를 Bearer 토큰으로 보내세요. 프롬프트를 쓰면 필요 없습니다.";
+"Others on the Wi-Fi could read the key, so turn this on only at home. The prompt works without it and never sends the key." = "같은 Wi-Fi의 다른 사람이 키를 읽을 수 있으니 집에서만 켜세요. 프롬프트는 이 설정 없이도 작동하며 키를 보내지 않습니다.";
+"Agents that have the old key or address can no longer connect. Copy the prompt again for yours." = "이전 키나 주소를 쓰는 에이전트는 더 이상 연결할 수 없습니다. 내 에이전트에는 프롬프트를 다시 복사해 주세요.";
+"Accept the Key over Wi-Fi" = "Wi-Fi로 키 사용 허용";
+"MCP Server" = "MCP 서버";
+"New Key" = "새 키";
+"Copy Prompt" = "프롬프트 복사";
+"Connect from Anywhere" = "어디서나 연결";
+"Internet Address" = "인터넷 주소";
+"Sign In to Yingxia" = "Yingxia 로그인";
+"With your Yingxia account, the computer can be on any network. Messages go through Yingxia's server, which keeps none of them. Otherwise it has to be on the same Wi-Fi." = "Yingxia 계정이 있으면 컴퓨터가 어느 네트워크에 있어도 연결할 수 있습니다. 메시지는 Yingxia 서버를 거치지만 저장되지 않습니다. 계정이 없으면 같은 Wi-Fi에 있어야 합니다.";
+"Paste the prompt to your agent, such as Claude Code, Codex or Cursor, on your computer. It holds the key to this app: give it only to your own agent." = "컴퓨터의 에이전트(Claude Code, Codex, Cursor 등)에 프롬프트를 붙여넣으세요. 이 앱을 제어하는 키가 들어 있으니 본인의 에이전트에만 주세요.";
+"Ready" = "준비됨";
+"This Mac" = "이 Mac";
+"Waiting for Your Answer" = "답변 기다리는 중";
+"It couldn't start (%@). Turn it off and on again." = "시작할 수 없습니다(%@). 껐다가 다시 켜세요.";
+"Scan with your phone to get the prompt for your agent." = "휴대폰으로 스캔해 에이전트용 프롬프트를 받으세요.";
+"An Agent Is Asking" = "에이전트의 요청";
+"Allow All Changes Until Yingxia Closes" = "映匣 종료 시까지 모든 변경 허용";
+"Not Allowed" = "허용 안 됨";
+"Also send to Bilibili" = "Bilibili에도 보내기";
+"Also send to Bilibili as %@" = "%@(으)로 Bilibili에도 보내기";
+"Sends to Bilibili as %@" = "%@(으)로 Bilibili에 보내기";
+"Sign in to Bilibili in Settings to send it there too." = "설정에서 Bilibili에 로그인하면 거기에도 보낼 수 있습니다.";
+"Sent to Yingxia, but not to Bilibili: %@" = "Yingxia에는 보냈지만 Bilibili에는 보내지 못했습니다: %@";
+"Automatic follows each source's declared runtime. A type you choose here only changes the recommendation source picker's type filter; how the source runs is unchanged." = "자동은 각 소스의 선언된 런타임을 따릅니다. 여기서 선택한 유형은 추천 소스 선택기의 유형 필터만 바꾸며, 소스의 실행 방식은 바뀌지 않습니다.";
+"Any Time" = "전체 기간";
+"Last 7 Days" = "최근 7일";
+"Last Read" = "마지막으로 읽은 날";
+"From Source" = "소스";
+"Removes this filter" = "이 필터를 해제합니다";

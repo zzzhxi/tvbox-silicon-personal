@@ -1367,6 +1367,7 @@
 "Finding the live stream" = "正在查找直播流";
 "Getting the file from the drive" = "正在从网盘获取文件";
 "Repackaging the video for this device" = "正在为此设备转封装视频";
+"The video could not be converted for this device. Switch the player engine or try another line." = "此视频无法为此设备转封装。请切换播放引擎或换一条线路。";
 "Reading the video" = "正在读取视频";
 "Preparing the cached video for this device · %lld%%" = "正在为这台设备整理已缓存的视频 · %lld%%";
 "Opening the cached video" = "正在打开已缓存的视频";
@@ -2141,8 +2142,6 @@
 "Start Over" = "从头开始";
 "Hide Sources That Aren't Working (%lld)" = "隐藏失效的源（%lld）";
 "Sources come from your subscriptions, so a source is hidden rather than deleted. To delete a whole subscription, open it in Settings." = "源来自你的订阅，所以单个源只能隐藏，不能删除。要删除整个订阅，请在“设置”中打开它。";
-"This Source Is Hidden" = "此源已隐藏";
-"It stays out of Watch Now and search. Hidden sources are listed at the end of the Sources page." = "它不会出现在“现在观看”和搜索中。已隐藏的源列在“点播源”页面的最后。";
 
 /* Subtitle archives (#576 M1b) */
 "The archive is damaged." = "压缩包已损坏。";
@@ -2860,6 +2859,8 @@
 
 // Online intro and outro times, opt-in (#2653).
 "Look Up Intro and Outro Times Online" = "在线查找片头片尾时间";
+"Detect Repeated Intros and Outros" = "识别重复的片头片尾";
+"Compares the sound of each episode's opening and ending on this device to find the part that repeats, from the second episode on, then skips it or shows a Skip button. Nothing is uploaded. Each episode's ends are read from the source once more, which uses extra data, so it doesn't run on cellular." = "在本机比对每集开头和结尾的声音，从第二集起找出重复的部分，然后跳过或显示“跳过”按钮。不会上传任何内容。每集的开头和结尾会从源再读取一次，会多用一些流量，因此使用蜂窝网络时不运行。";
 "Looks up a TV episode's or movie's intro and outro times in TheIntroDB, IntroDB and TheOtherDB, which then learn what you play. Their times show a Skip button; they don't skip by themselves." = "在 TheIntroDB、IntroDB 和 TheOtherDB 中查找剧集或电影的片头片尾时间，这些服务会因此得知你在播放什么。它们的时间只显示“跳过”按钮，不会自动跳过。";
 
 // What the online intro and outro lookup found (#2653).
@@ -4505,6 +4506,10 @@
 "Play Original Quality…" = "播放原画…";
 "Quark TV Sign-In" = "夸克 TV 登录";
 "UC TV Sign-In" = "UC TV 登录";
+"Original Quality TV Sign-Ins" = "原画 TV 登录授权";
+"Lets this subscription's JAR sources play original quality with your UC TV or Quark TV sign-in. Other sign-ins stay in the source's own Config Center." = "允许此订阅的 JAR 源用你的 UC TV 或夸克 TV 登录播放原画。其他登录仍在源自己的配置中心完成。";
+"UC TV" = "UC TV";
+"Quark TV" = "夸克 TV";
 "Full Dolby Vision (FEL)" = "完整杜比视界（FEL）";
 "Dolby Vision profile 7 with a full enhancement layer (FEL, the two-layer format of UHD Blu-ray discs) plays in AetherEngine with both layers put together, as it was graded, also when the Player Engine is Automatic. Off, only its base layer plays." = "杜比视界 Profile 7 的完整增强层（FEL，UHD 蓝光原盘的双层格式）会在 AetherEngine 中合成两层播放，呈现原本的调色；播放内核为“自动”时也是如此。关闭后只播放基础层。";
 "Lossless Atmos & DTS:X" = "无损全景声与 DTS:X";
@@ -5177,12 +5182,12 @@
 "T-shirts and Pro" = "T 恤与 Pro";
 "T-Shirt" = "T 恤";
 "T-Shirt + Pro" = "T 恤 + Pro";
-"Worldwide shipping included" = "全球包邮";
+"Free shipping in mainland China" = "中国大陆包邮";
 "Every Pro feature, for life. After paying on ifdian, enter the order number in Settings › Account." = "永久解锁全部 Pro 功能。在爱发电付款后，到“设置 › 账号”输入订单号。";
 "Buy Now" = "立即购买";
 "You Have Pro" = "你已拥有 Pro";
 "On Sale Soon" = "即将开售";
-"Save %@, worldwide shipping included" = "立省 %@，全球包邮";
+"Save %@, free shipping in mainland China" = "立省 %@，中国大陆包邮";
 "Pull it, or swipe to see the next one" = "拉一拉它，或滑动看下一件";
 "Show Back" = "看背面";
 "Show Front" = "看正面";
@@ -5432,3 +5437,50 @@
 "The name is too long. Keep it under %lld characters." = "昵称太长了，请不要超过 %lld 个字。";
 "This name isn't allowed. Choose another." = "不能使用这个昵称，请换一个。";
 "Enter a name with letters or numbers." = "请输入包含文字或数字的昵称。";
+"Plan to Watch" = "想看";
+"Finished Watching" = "看过";
+"Connect to Trakt" = "连接 Trakt";
+"Keep what you watch on Trakt, and see your watch history here." = "把看过的内容记录到 Trakt，并在这里查看观看记录。";
+"Nothing watched yet. Movies and episodes show up here once you have seen most of one." = "还没有观看记录。电影或剧集看完大部分后会出现在这里。";
+"Trakt didn't answer. Your history will show when it does." = "Trakt 暂时没有响应，恢复后会显示你的观看记录。";
+"Connect Agents" = "连接其他 AI 助手";
+"Let Other Agents In" = "允许其他 AI 助手连接";
+"Let agents such as Claude Code control Yingxia from your computer." = "让 Claude Code 等 AI 助手从电脑上控制映匣。";
+"Claude Code, Codex, Cursor and other agents can control Yingxia on this device: search, play, change settings and manage sources. They need no model set up here." = "Claude Code、Codex、Cursor 等 AI 助手可以控制这台设备上的映匣：搜索、播放、更改设置、管理源。不需要在这里设置模型。";
+"An agent's changes are asked about on this device. When this is off, they aren't until Yingxia closes; removing things and overwriting scripts always is." = "AI 助手要更改内容时，会先在这台设备上问你。关闭后，在映匣退出前不再询问；移除内容和覆盖脚本始终会问。";
+"Leave this page open and you can use other apps: the agent stays connected, which uses more battery." = "让此页面保持打开，就可以去用其他 App：AI 助手会一直保持连接，但会更耗电。";
+"Activity" = "活动记录";
+"All Activity" = "全部活动";
+"Nothing Yet" = "还没有活动";
+"The last 20 things agents did since Yingxia opened." = "显示映匣启动后 AI 助手最近的 20 次操作。";
+"For MCP clients that take an address: send the key as a bearer token. The prompt needs none of this." = "供需要填写地址的 MCP 客户端使用：把密钥作为 Bearer Token 发送。使用提示词时不需要这些。";
+"Others on the Wi-Fi could read the key, so turn this on only at home. The prompt works without it and never sends the key." = "同一 Wi-Fi 里的人可能读到密钥，请只在家里打开。提示词不需要打开它，也从不发送密钥。";
+"Agents that have the old key or address can no longer connect. Copy the prompt again for yours." = "更换后，使用旧密钥或旧地址的 AI 助手将无法连接。请重新拷贝提示词给自己的 AI 助手。";
+"Accept the Key over Wi-Fi" = "允许通过 Wi-Fi 使用密钥";
+"MCP Server" = "MCP 服务器";
+"New Key" = "更换密钥";
+"Copy Prompt" = "拷贝提示词";
+"Connect from Anywhere" = "从任何地方连接";
+"Internet Address" = "互联网地址";
+"Sign In to Yingxia" = "登录映匣账号";
+"With your Yingxia account, the computer can be on any network. Messages go through Yingxia's server, which keeps none of them. Otherwise it has to be on the same Wi-Fi." = "登录映匣账号后，电脑在任何网络都能连接。消息经映匣的服务器转发，不会保存。否则电脑要在同一个 Wi-Fi 里。";
+"Paste the prompt to your agent, such as Claude Code, Codex or Cursor, on your computer. It holds the key to this app: give it only to your own agent." = "把提示词粘贴给电脑上的 AI 助手，例如 Claude Code、Codex 或 Cursor。提示词里有控制这个 App 的密钥，请只给自己的 AI 助手。";
+"Ready" = "就绪";
+"This Mac" = "这台 Mac";
+"Waiting for Your Answer" = "等待你的回答";
+"It couldn't start (%@). Turn it off and on again." = "无法启动（%@）。请关闭后再打开。";
+"Scan with your phone to get the prompt for your agent." = "用手机扫码，获取给 AI 助手的提示词。";
+"An Agent Is Asking" = "AI 助手请求许可";
+"Allow All Changes Until Yingxia Closes" = "映匣退出前允许所有更改";
+"Not Allowed" = "未允许";
+"Also send to Bilibili" = "同时发到哔哩哔哩";
+"Also send to Bilibili as %@" = "同时以“%@”发到哔哩哔哩";
+"Sends to Bilibili as %@" = "以“%@”发到哔哩哔哩";
+"Sign in to Bilibili in Settings to send it there too." = "在设置中登录哔哩哔哩，即可同时发到那里。";
+"Sent to Yingxia, but not to Bilibili: %@" = "已发到映匣，但没能发到哔哩哔哩：%@";
+"Automatic follows each source's declared runtime. A type you choose here only changes the recommendation source picker's type filter; how the source runs is unchanged." = "自动按每个源声明的运行时判定。这里选择的类型只改变推荐源选择的类型筛选，不改变源的运行方式。";
+"Any Time" = "不限时间";
+"Last 7 Days" = "近 7 天";
+"Last Read" = "最近阅读";
+"From Source" = "来源";
+"Removes this filter" = "取消此筛选";

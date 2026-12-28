@@ -960,15 +960,29 @@ struct NovelReaderView: View {
             if readingAway {
                 VStack {
                     Spacer()
-                    Button { returnToReading() } label: {
-                        Label(L10n.text("Back to Reading"), systemImage: "waveform")
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 16).padding(.vertical, 10)
-                            .glassSurface(.regular, in: Capsule())
+                    HStack(spacing: 10) {
+                        Button { returnToReading() } label: {
+                            Label(L10n.text("Back to Reading"), systemImage: "waveform")
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 16).padding(.vertical, 10)
+                                .glassSurface(.regular, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("novel.reader.backToReading")
+                        // Paused, the capsule covered the page with no visible way to end the reading (#10528):
+                        // stopping was only in the panel's long-press menu. This ends it and the capsule goes.
+                        Button { readAloud.stop() } label: {
+                            Image(systemName: "xmark")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(width: 40, height: 40)
+                                .glassSurface(.regular, in: Circle())
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L10n.text("Stop Reading Aloud"))
+                        .accessibilityIdentifier("novel.reader.stopReading")
                     }
-                    .buttonStyle(.plain)
                     .foregroundStyle(controlColors.text)
-                    .accessibilityIdentifier("novel.reader.backToReading")
                     .padding(.bottom, chrome ? 120 : 28)
                 }
                 .transition(.opacity)
@@ -2746,8 +2760,8 @@ struct NovelReaderView: View {
             #if os(iOS)
             // #6860, #1765: leave the book with a swipe from the screen's edge. Off until chosen: the same edges turn pages.
             VStack(alignment: .leading, spacing: 8) {
-                Toggle(L10n.text("Swipe from Side Edges to Go Back"), isOn: $store.swipeBack)
-                Toggle(L10n.text("Swipe Up from Bottom Edge to Go Back"), isOn: $store.swipeUpBack)
+                Toggle(L10n.text("Swipe from Side Edges to Go Back"), isOn: $store.swipeBack).settingsSwitch()
+                Toggle(L10n.text("Swipe Up from Bottom Edge to Go Back"), isOn: $store.swipeUpBack).settingsSwitch()
                 if store.swipeBack || store.swipeUpBack {
                     Text(L10n.text("Start the drag inside the screen edge. A swipe in the text still turns the page and a vertical drag still scrolls."))
                         .opacity(0.75).fixedSize(horizontal: false, vertical: true)
@@ -2762,7 +2776,7 @@ struct NovelReaderView: View {
             #if !os(tvOS)
             HStack(spacing: 12) {
                 settingLabel(L10n.text("Tap to Turn Pages"))
-                Toggle(L10n.text("Tap to Turn Pages"), isOn: $store.tapToTurn).labelsHidden()
+                Toggle(L10n.text("Tap to Turn Pages"), isOn: $store.tapToTurn).labelsHidden().settingsSwitch()
                 Spacer(minLength: 0)
             }
             if store.tapToTurn, store.pageTurn == .pages {
@@ -2812,22 +2826,22 @@ struct NovelReaderView: View {
             if store.pageTurn == .pages {
                 HStack(spacing: 12) {
                     settingLabel(L10n.text("Show Chapter Title"))
-                    Toggle(L10n.text("Show Chapter Title"), isOn: $store.showsChapterTitle).labelsHidden()
+                    Toggle(L10n.text("Show Chapter Title"), isOn: $store.showsChapterTitle).labelsHidden().settingsSwitch()
                     Spacer(minLength: 0)
                 }
                 HStack(spacing: 12) {
                     settingLabel(L10n.text("Show Page Count"))
-                    Toggle(L10n.text("Show Page Count"), isOn: $store.showsPageCount).labelsHidden()
+                    Toggle(L10n.text("Show Page Count"), isOn: $store.showsPageCount).labelsHidden().settingsSwitch()
                     Spacer(minLength: 0)
                 }
                 HStack(spacing: 12) {
                     settingLabel(L10n.text("Show Book Title"))
-                    Toggle(L10n.text("Show Book Title"), isOn: $store.showsBookTitle).labelsHidden()
+                    Toggle(L10n.text("Show Book Title"), isOn: $store.showsBookTitle).labelsHidden().settingsSwitch()
                     Spacer(minLength: 0)
                 }
                 HStack(spacing: 12) {
                     settingLabel(L10n.text("Show Reading Progress"))
-                    Toggle(L10n.text("Show Reading Progress"), isOn: $store.showsReadingProgress).labelsHidden()
+                    Toggle(L10n.text("Show Reading Progress"), isOn: $store.showsReadingProgress).labelsHidden().settingsSwitch()
                     Spacer(minLength: 0)
                 }
             }
@@ -2947,7 +2961,7 @@ struct NovelReaderView: View {
                     Toggle(L10n.text("Dialogue Highlight"), isOn: Binding(
                         get: { NovelDialogueHighlight.enabled },
                         set: { NovelDialogueHighlight.enabled = $0; model.reconvert() }
-                    )).labelsHidden()
+                    )).labelsHidden().settingsSwitch()
                     Spacer(minLength: 0)
                 }
                 // Solid/gradient, then the palette as swatches with a remove button and an add row.
@@ -3225,7 +3239,7 @@ struct NovelReaderView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Toggle(L10n.text("Always Show Status Bar"), isOn: $store.alwaysShowStatusBar)
-                    .labelsHidden()
+                    .labelsHidden().settingsSwitch()
                     .fixedSize()
                     .padding(.trailing, 8)
             }
@@ -3237,7 +3251,7 @@ struct NovelReaderView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Toggle(L10n.text("Show Time and Battery"), isOn: $store.showTimeAndBattery)
-                        .labelsHidden()
+                        .labelsHidden().settingsSwitch()
                         .fixedSize()
                         .padding(.trailing, 8)
                 }

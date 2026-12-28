@@ -284,6 +284,19 @@ import TVCore
         // Removing a comic from the history removes what was read of it too.
         if readChapters.forget(progress.id) { shelfStore.save(read: readChapters) }
     }
+    /// Removing several at once from the history page's selection: each comic goes the way
+    /// `forget` takes it, with the save and the sync notice sent once for the batch.
+    func forgetAll(_ progresses: [MangaLibrary.Progress]) {
+        guard !progresses.isEmpty else { return }
+        let ids = Set(progresses.map(\.id))
+        for progress in progresses { YearLogStore.shared.forget(ReadingCommunity.Book(progress.comic)) }
+        history.removeAll { ids.contains($0.id) }
+        shelfStore.save(history: history)
+        NotificationCenter.default.post(name: Self.historyChanged, object: nil)
+        var readChanged = false
+        for id in ids { readChanged = readChapters.forget(id) || readChanged }
+        if readChanged { shelfStore.save(read: readChapters) }
+    }
     func clearHistory() {
         YearLogStore.shared.forgetAll(.comic)
         history = []
@@ -373,6 +386,25 @@ import TVCore
                                      chaptersLeft: MangaLibrary.Progress.chaptersLeft(after: next, groupEnds: groupEnds)))
     }
 
+    /// Mark as Read on the bookshelf (#10513): every chapter of the comic is marked read, and reading progress moves to
+    /// the last chapter, finished, so Continue Reading has nothing left. Does nothing when the chapter list can't be had.
+    func markComicRead(_ comic: MangaComic) async {
+        guard let details = try? await MangaRuntime.shared.details(comic.sourceKey, id: comic.id) else { return }
+        let chapters = details.chapters
+        guard let last = chapters.last else { return }
+        let order = chapters.map(\.id)
+        var changed = readChapters.mark(upTo: last.id, in: order, of: comic.identity)
+        // Groups can be listed out of the flat order; mark every chapter whatever its place.
+        for id in order where !id.isEmpty && !readChapters.isRead(id, of: comic.identity) {
+            readChapters.mark(id, of: comic.identity)
+            changed = true
+        }
+        if changed { shelfStore.save(read: readChapters) }
+        let index = chapters.count - 1
+        record(MangaLibrary.Progress(comic: comic, chapterID: last.id, chapterTitle: last.title, chapterIndex: index,
+                                     chapterCount: chapters.count, page: 0, pageCount: 1, chaptersLeft: 0))
+    }
+
     // MARK: Bookmarked chapters (#3721)
 
     /// Chapters kept to come back to, the latest first. Kept on this device only for now.
@@ -422,6 +454,15 @@ import TVCore
         guard isFavorite(comic), count > 0, updates.seen[comic.identity] != count || (updates.latest[comic.identity] ?? 0) < count else { return }
         updates.saw(count, of: comic.identity)
         shelfStore.save(updates: updates)
+    }
+
+    /// Pulling the bookshelf down (#10561, #10562): a forced check, waited for so the spinner stays while it runs.
+    /// A check already running is waited for instead of started again.
+    func refreshShelf() async {
+        if !checkingUpdates { checkUpdates(force: true) }
+        // The check carries on when the pull is over early (the page left): what it found so far isn't wasted.
+        guard checkingUpdates, let task = updateTask else { return }
+        await task.value
     }
 
     /// The same check for `ShelfNotifications`, waited for, and stopped when the caller is.

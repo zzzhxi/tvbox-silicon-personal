@@ -20,6 +20,8 @@ import CoreAudio
     /// The engines that failed on this episode (`PlayerEngine.engine(after:)`): after AetherEngine it plays in mpv,
     /// after mpv converted, through AVPlayer, as before.
     @ObservationIgnored private var failedEngines: Set<PlayerEngine> = []
+    /// The playback generation whose failed repackaging already got one automatic reopen (#10532).
+    @ObservationIgnored private var remuxReopened: UUID?
     /// mpv plays this file only because Player Engine is set to mpv: AVPlayer would show it as it is.
     @ObservationIgnored private var mpvByChoice = false
     /// Automatic plays this file in AetherEngine for its Dolby Vision 7 FEL (`DolbyVisionFEL.playsInAether`).
@@ -106,6 +108,17 @@ import CoreAudio
     private(set) var restoredPosition: Double?
     private(set) var requestedResumePosition: Double?
     private(set) var skipSettings = EpisodeSkipSettings()
+    /// The intro and outro times recognised from this title's sound (`FingerprintSkip`), kept apart from the
+    /// viewer's own `skipSettings` so detection never overwrites or is saved as theirs.
+    private(set) var detectedSkipTimes = FingerprintSkipTimes()
+    /// One search per kind and episode, the ending's only once play gets near it (`findRepeatedParts`).
+    @ObservationIgnored private var fingerprintTasks: [PlaybackSkip.Kind: Task<Void, Never>] = [:]
+    /// The times skipping actually uses: the viewer's, with a kind they have not set and the source has not
+    /// marked filled from the recognised ones. The viewer's own settings while recognition is off.
+    var effectiveSkipSettings: EpisodeSkipSettings {
+        guard FingerprintSkip.enabled else { return skipSettings }
+        return detectedSkipTimes.applying(to: skipSettings, sourceKinds: Set(sourceSkips.map(\.kind)))
+    }
     private(set) var position: Double = 0
     private(set) var duration: Double = 0
     private var skipScope: String?
@@ -250,7 +263,7 @@ import CoreAudio
         var notice = skipNotice
         if case .introSkipped = notice, (introNoticeUntil ?? .distantPast) <= Date() { notice = nil; introNoticeUntil = nil }
         if case .introSkipped = notice {} else {
-            notice = skipPass.outroCountdown(time: time, duration: duration, settings: skipSettings)
+            notice = skipPass.outroCountdown(time: time, duration: duration, settings: effectiveSkipSettings)
                 .map { .outroIn(seconds: max(1, Int($0.rounded(.up)))) }
         }
         if notice != skipNotice { skipNotice = notice }
@@ -265,10 +278,23 @@ import CoreAudio
 
     /// The source's credits: skipped by themselves when the viewer has intros and outros skipped and set no times of
     /// their own for this video; otherwise offered while they play.
-    private func updateSourceSkip(time: Double, playing: Bool) {
-        // A source's own markers take priority for each kind. Online markers only fill what it did not supply.
-        let online = remoteSkips.filter { skip in !sourceSkips.contains { $0.kind == skip.kind } }
-        let markers = sourceSkips + online
+    private func updateSourceSkip(time: Double, duration: Double, playing: Bool) {
+        // A source's own markers take priority for each kind. Online markers only fill what it did not supply,
+        // and recognised times outrank online ones. Recognised times skip by themselves through the pass below
+        // while automatic skipping is on, so they are offered as a button only while it is off.
+        let recognised = FingerprintSkip.enabled && !skipSettings.enabled
+            ? detectedSkipTimes.markers(duration: duration).filter { marker in
+                !sourceSkips.contains { $0.kind == marker.kind }
+                    && (marker.kind == .intro ? skipSettings.introEnd == 0 : skipSettings.outroLength == 0)
+              }
+            : []
+        let online = remoteSkips.filter { skip in
+            !sourceSkips.contains { $0.kind == skip.kind } && !recognised.contains { $0.kind == skip.kind }
+                && !(FingerprintSkip.enabled && skipSettings.enabled
+                     && (skip.kind == .intro ? effectiveSkipSettings.introEnd > 0 && skipSettings.introEnd == 0
+                                             : effectiveSkipSettings.outroLength > 0 && skipSettings.outroLength == 0))
+        }
+        let markers = sourceSkips + recognised + online
         let current = PlaybackSkip.current(markers, at: time).flatMap { skippedSource.contains($0) ? nil : $0 }
         #if os(tvOS)
         // Only the TV button expires. Automatic skipping still uses the active marker (#8293).
@@ -399,6 +425,40 @@ import CoreAudio
         settings.save(scope: skipScope, defaults: skipDefaults)
         skipSettings = settings
         skipPass = EpisodeSkipPass()
+        if settings.introEnd > 0 { fingerprintTasks[.intro]?.cancel() }
+        if settings.outroLength > 0 { fingerprintTasks[.outro]?.cancel() }
+    }
+
+    /// Looks for the title's repeated opening once the length is known, and for its ending once play is within a few
+    /// minutes of it: an episode left halfway costs no more reading. Nothing is read while recognition is off, for a kind
+    /// the viewer set or the source marked, or for what the app doesn't remember watching (Incognito), since a title's
+    /// sound is kept.
+    private func findRepeatedParts(time: Double, duration length: Double) {
+        guard FingerprintSkip.enabled, let scope = skipScope, let channel = skipChannel, let address = automatic,
+              length.isFinite, length > FingerprintSkip.minimumDuration, Incognito.shared.remembers(playing: historyContext) else { return }
+        if fingerprintTasks[.intro] == nil, skipSettings.introEnd == 0, time < FingerprintSkip.window {
+            findRepeatedPart(.intro, scope: scope, channel: channel, address: address, duration: length)
+        }
+        if fingerprintTasks[.outro] == nil, skipSettings.outroLength == 0, time > length - FingerprintSkip.window - 180 {
+            findRepeatedPart(.outro, scope: scope, channel: channel, address: address, duration: length)
+        }
+    }
+
+    private func findRepeatedPart(_ kind: PlaybackSkip.Kind, scope: String, channel: Channel, address: URL, duration length: Double) {
+        guard !sourceSkips.contains(where: { $0.kind == kind }) else { return }
+        let episode = historyContext.map { SkippedPart.file(of: $0) } ?? channel.url.absoluteString
+        let sources = GeneratedSubtitles.sources(channel, address: address)
+        fingerprintTasks[kind] = Task { [weak self] in
+            let found = await FingerprintSkipCollector.find(kind, scope: scope, episode: episode, sources: sources, duration: length)
+            guard let self, let found, !Task.isCancelled, self.skipScope == scope else { return }
+            self.adoptRepeatedPart(found, duration: length)
+        }
+    }
+
+    private func adoptRepeatedPart(_ part: PlaybackSkip, duration length: Double) {
+        detectedSkipTimes.set(part, duration: length)
+        // An opening already playing is skipped from here: the pass took the episode for one without any.
+        if part.kind == .intro, position < part.end { skipPass = EpisodeSkipPass() }
     }
 
     /// Whether this video keeps skip times: one from a source, not a live channel or a lone address.
@@ -426,10 +486,11 @@ import CoreAudio
     private func updateSkipping(time: Double, duration length: Double, playing: Bool) {
         guard skipScope != nil, !editingSkip, !seekingSegment, pendingResume == nil, !restoringPosition else { return }
         loadRemoteSkipsIfNeeded(duration: length)
-        updateSourceSkip(time: time, playing: playing)
+        findRepeatedParts(time: time, duration: length)
+        updateSourceSkip(time: time, duration: length, playing: playing)
         updateSkipNotice(time: time, duration: length)
         var pass = skipPass
-        guard let target = pass.target(time: time, duration: length, playing: playing, settings: skipSettings, episode: skipEpisode) else {
+        guard let target = pass.target(time: time, duration: length, playing: playing, settings: effectiveSkipSettings, episode: skipEpisode) else {
             skipPass = pass
             return
         }
@@ -437,7 +498,7 @@ import CoreAudio
         if mpv == nil, item?.seekableTimeRanges.contains(where: { CMTimeRangeContainsTime($0.timeRangeValue, time: destination) }) != true { return }
         skipPass = pass
         // The intro skipped says so, with Undo, rather than jump without a word; the outro had its countdown.
-        if time < skipSettings.introEnd, target == skipSettings.introEnd { showIntroSkipped(from: time) } else { skipNotice = nil }
+        if time < effectiveSkipSettings.introEnd, target == effectiveSkipSettings.introEnd { showIntroSkipped(from: time) } else { skipNotice = nil }
         Diagnostics.shared.record(.info, "player", "skip segment from=\(Int(time)) to=\(Int(target))")
         if let mpv { return mpv.seek(to: target) }
         seekingSegment = true
@@ -577,6 +638,16 @@ import CoreAudio
     private var ownDanmaku: [Danmaku] {
         if usesCatalogDanmaku { return catalogDanmaku.renderedComments }
         return catalogDanmaku.sourceCommentsCleared ? [] : sourceDanmaku
+    }
+    /// The Bilibili video whose comments are on screen, or would be: the part the Bilibili source plays, else the page
+    /// they were found on.
+    private var bilibiliDanmaku: BilibiliDanmakuTarget? {
+        #if DEBUG
+        if UserDefaults.standard.string(forKey: "qaBilibiliSender") != nil { return .part(aid: 1, cid: 1) }
+        #endif
+        if let bilibiliPart, !catalogDanmaku.overridesSourceComments { return .part(aid: bilibiliPart.aid, cid: bilibiliPart.cid) }
+        guard usesCatalogDanmaku, !catalogDanmaku.comments.isEmpty, let page = catalogDanmaku.page else { return nil }
+        return BilibiliDanmakuTarget(page: page, offset: catalogDanmaku.offset)
     }
     var danmakuOpacity: Double { catalogDanmaku.opacity }
     var danmakuRevision: String {
@@ -1297,8 +1368,9 @@ import CoreAudio
     /// A link its server refused (HTTP 401, 403, 404 or 410), before it played or while it played. For a catalog episode
     /// that is usually a signed link that expired: an "interrupted" 403 is one that played first. The source is asked for
     /// a fresh link, which plays from where this one was, at most once a minute, so a source whose links are refused at
-    /// once still ends in its error. When the source gives no link, the same one, or one that can't be prepared,
-    /// `otherwise` goes on as the failure would have.
+    /// once still ends in its error. The same link again is opened once more when it is a playlist that played: its pieces
+    /// are signed each time it is read, and Retry by hand played on from it (#10518). When the source gives no link, any
+    /// other link again, or one that can't be prepared, `otherwise` goes on as the failure would have.
     private func renewRefusedLink(after failure: Error?, refused: Bool, channel: Channel, generation active: UUID,
                                   otherwise: @escaping @MainActor () -> Void) -> Bool {
         guard refused || [401, 403, 404, 410].contains(transfer.httpStatus ?? 0),
@@ -1314,7 +1386,8 @@ import CoreAudio
             guard let self else { return }
             let renewed = await self.renewLink?(channel)
             guard self.generation == active, !Task.isCancelled else { return }
-            if let renewed, renewed.url != channel.url {
+            if let renewed, renewed.url != channel.url || (position > 1 && channel.url.pathExtension.lowercased() == "m3u8") {
+                if renewed.url == channel.url { Diagnostics.shared.record(.info, "player", "the source gave the same playlist: read again") }
                 if await self.reopen(channel, renewed: renewed, at: position, generation: active, context: "refused renew prepare") { return }
             } else {
                 Diagnostics.shared.record(.warning, "player", "refused link not renewed: the source gave \(renewed == nil ? "no link" : "the same link")")
@@ -1450,12 +1523,15 @@ import CoreAudio
     /// stays down falls back to another line or shows its error.
     private func recoverLoopback(_ code: Int?, channel: Channel, url: URL, generation active: UUID, fromFailure: Bool = true) -> Bool {
         guard let code, [NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost].contains(code) else { return false }
-        let ownLoopback = Remux.isRemuxed(url) || EmbeddedJarHost.isPluginProxy(url) || LocalMediaServer.shared.serves(url) || proxy?.serves(url) == true || PlaybackRescue.owns(url)
+        let ownLoopback = servesItself(url) || EmbeddedJarHost.isPluginProxy(url)
         let pluginLoopback = !ownLoopback && PlaybackFailure.isLoopbackRefusal(url, errorCode: code) && renewLink != nil
         guard ownLoopback || pluginLoopback,
               loopbackRecovered.map({ $0.duration(to: .now) > .seconds(60) }) ?? true else { return false }
         recoveryPause.noteReconnect(currentlyPaused: player.timeControlStatus == .paused, fromFailure: fromFailure, at: ProcessInfo.processInfo.systemUptime)
         loopbackRecovered = .now; retrying(via: "loopback")
+        // The next episode queued behind this one was opened on listeners the system took back with this one's: the queue
+        // moved on to it as this one failed, and it never loaded (#10452). It is queued again, freshly opened, near the end.
+        discardUpcoming(); upcomingAttempted = false
         let current = player.currentTime().seconds
         let position = current.isFinite && current > 0 ? current : (pendingResume ?? 0)
         detachItem(); observation = nil; loading = true
@@ -1549,7 +1625,8 @@ import CoreAudio
     /// line is tried instead (#2803). A single-line file streamed straight from its server is reopened too (#6493); see
     /// `SilentStall.watches`.
     private func reopenIfSilent(_ item: AVPlayerItem, received: Int64, channel: Channel, url: URL, generation active: UUID) -> Bool {
-        guard SilentStall.watches(url, lines: lines.count), !isLive, !savedDownload else { return false }
+        let relay = LoopbackPlaylist.isLoopback(url) && !servesItself(url)
+        guard SilentStall.watches(url, lines: lines.count, relay: relay), !isLive, !savedDownload else { return false }
         let waiting = item.status == .readyToPlay && player.timeControlStatus == .waitingToPlayAtSpecifiedRate
             && player.reasonForWaitingToPlay == .toMinimizeStalls && pendingResume == nil && !restoringPosition && !seekingSegment
         guard silentStall.update(waiting: waiting, received: received, now: ProcessInfo.processInfo.systemUptime) else { return false }
@@ -1571,10 +1648,24 @@ import CoreAudio
             Diagnostics.shared.record(.warning, "player", "stalled host=\(host) at=\(Int(current))s next to no bytes for \(Int(SilentStall.limit))s attempt=\(attempt) \(report); reopening")
             try? await Task.sleep(for: delay)
             guard let self, self.generation == active, !Task.isCancelled else { return }
+            // The same address went quiet again: the drive's link behind a source's relay may have run out, so the source
+            // is asked for a fresh one.
+            if relay, attempt > 1 {
+                let renewed = await self.renewLink?(channel)
+                guard self.generation == active, !Task.isCancelled else { return }
+                if let renewed, await self.reopen(channel, renewed: renewed, at: current, generation: active, context: "stall renew prepare") { return }
+                guard self.generation == active, !Task.isCancelled else { return }
+            }
             if current > 1 { self.pendingResume = current }
             self.configure(channel, url: url, generation: active)
         }
         return true
+    }
+
+    /// Whether one of the app's own servers on this device answers `url`: the remuxer, a saved download's, the HLS proxy or
+    /// the rescue's. A plugin's server isn't one: it relays another.
+    private func servesItself(_ url: URL) -> Bool {
+        Remux.isRemuxed(url) || LocalMediaServer.shared.serves(url) || proxy?.serves(url) == true || PlaybackRescue.owns(url)
     }
 
     /// AVPlayer can go on waiting in the middle of an episode with ten seconds and more loaded, on a link that only just
@@ -3006,11 +3097,12 @@ import CoreAudio
               relayedForAirPlay != attached.url, CastRelay.airPlayReach(attached.url) == .relay,
               Self.airPlayRoute, !Self.screenCaptured else { return }
         let (channel, url, active) = attached
+        // Capture before the first await: once the system hands the route over, currentTime can read 0 (#10608).
+        let resumeAt = castPosition
         if canRetryDirectHLS, let adapter = proxy, adapter.serves(url), let upstream = proxyOrigin {
-            let position = player.currentTime().seconds
             let paused = item?.status == .readyToPlay && pendingResume == nil && player.timeControlStatus == .paused
-            if pendingResume == nil, !isLive, position.isFinite, position > 1 {
-                pendingResume = position; exactResume = true
+            if pendingResume == nil, let resumeAt {
+                pendingResume = resumeAt; exactResume = true
             }
             recoveryPause.noteReconnect(currentlyPaused: paused, fromFailure: false, at: ProcessInfo.processInfo.systemUptime)
             canRetryDirectHLS = false; proxy = nil; proxyOrigin = nil
@@ -3027,12 +3119,11 @@ import CoreAudio
             self.airPlayRelay = nil
             guard let address, self.generation == active, self.attached?.url == url, self.relayedForAirPlay != url,
                   Self.airPlayRoute else { return }
-            let position = self.player.currentTime().seconds
-            Diagnostics.shared.record(.info, "player", "airplay through relay host=\(url.host() ?? "-") at=\(position.isFinite ? Int(position) : -1)s")
+            Diagnostics.shared.record(.info, "player", "airplay through relay host=\(url.host() ?? "-") at=\(resumeAt.map { Int($0) } ?? -1)s")
             // Where it was, and paused if the viewer had paused it (not an item still opening): as a reconnect does.
             let paused = self.item?.status == .readyToPlay && self.pendingResume == nil && self.player.timeControlStatus == .paused
-            if self.pendingResume == nil, !self.isLive, position.isFinite, position > 1 {
-                self.pendingResume = position; self.exactResume = true
+            if self.pendingResume == nil, let resumeAt {
+                self.pendingResume = resumeAt; self.exactResume = true
             }
             self.recoveryPause.noteReconnect(currentlyPaused: paused, fromFailure: false, at: ProcessInfo.processInfo.systemUptime)
             self.relayAddress = (url, address)
@@ -3158,7 +3249,7 @@ import CoreAudio
 
     /// A file whose picture AVPlayer can't decode plays its sound alone: HEVC that an MP4 tags `hev1`, VP9 (#215), or
     /// Hongguo's ByteVC2 (#957, read clear through its decrypting stream). It opens again repackaged as HLS (`Remux.showsPicture`) and resumes where it was asked to. When it
-    /// can't be repackaged, the sound plays on as before.
+    /// can't be repackaged, Automatic reopens the source once (#10532); after that the sound plays on as before.
     private func repackage(_ item: AVPlayerItem, channel: Channel, url: URL, generation active: UUID) {
         player.pause(); loading = true; retrying(via: "repackage")
         note(L10n.text("Repackaging the video for this device"))
@@ -3183,6 +3274,19 @@ import CoreAudio
             }
             guard let remuxed else {
                 self.checkingPicture = false
+                // A drive proxy can answer one Range request with 200 and no length, so repackaging fails even
+                // though a fresh connection reads the whole file (#10532). Reopening the source re-registers the
+                // cloud stream and tries again; once it succeeds Automatic converts the HDR picture in mpv.
+                let isAutomatic = PlayerEngine.effective == .automatic
+                if isAutomatic, !self.isLive, channel.replay == nil, self.remuxReopened != active {
+                    self.remuxReopened = active
+                    Diagnostics.shared.record(.warning, "player", "remux failed; reopening once host=\(url.host() ?? "-")")
+                    self.reopenInPlace(channel)
+                    return
+                }
+                if isAutomatic, !self.isLive, channel.replay == nil {
+                    self.showNotice(L10n.text("The video could not be converted for this device. Switch the player engine or try another line."))
+                }
                 self.restorePositionIfNeeded(item)
                 self.loading = self.pendingResume != nil || self.restoringPosition
                 if self.pendingResume == nil, !self.recoveryPause.consumeStayPaused() { self.player.play() }
@@ -4155,6 +4259,7 @@ import CoreAudio
         sync.end()
         requestedResumePosition = nil; restoredPosition = nil
         skipScope = nil; skipSettings = EpisodeSkipSettings(); skipPass = EpisodeSkipPass()
+        fingerprintTasks.values.forEach { $0.cancel() }; fingerprintTasks = [:]; detectedSkipTimes = FingerprintSkipTimes()
         skipNotice = nil; introNoticeUntil = nil; introNoticeScope = nil
         position = 0; duration = 0; editingSkip = false; resumeAfterEditing = false; seekingSegment = false
         skipLookup?.cancel(); skipLookup = nil; skipLookupRevision = UUID()
@@ -4323,6 +4428,7 @@ import CoreAudio
         skipScope = channel.skipScope
         sync.begin(scope: subtitleScope, showName: channel.historyContext?.videoName)
         skipSettings = skipScope.map { EpisodeSkipSettings.load(scope: $0, defaults: skipDefaults) } ?? EpisodeSkipSettings()
+        fingerprintTasks.values.forEach { $0.cancel() }; fingerprintTasks = [:]; detectedSkipTimes = FingerprintSkipTimes()
         #if DEBUG
         // `-qaSkipTimes <intro end>,<outro length>`: skipping on with those times for this video, not saved (#4420).
         if let times = UserDefaults.standard.string(forKey: "qaSkipTimes")?.split(separator: ",").compactMap({ Double($0) }), times.count == 2 {
@@ -4365,7 +4471,9 @@ import CoreAudio
         catalogDanmaku.startAutomatic(channel.historyContext,
             usesSourceComments: DanmakuSource.has(channel.url) || source == Bilibili.siteKey,
             hint: { await DanmakuQuery.Hint.lookUp(matchKey) })
-        viewerDanmaku.start(live ? nil : channel.historyContext, matchKey: matchKey)
+        if live { viewerDanmaku.start(nil, matchKey: nil) } else {
+            viewerDanmaku.start(channel.historyContext, matchKey: matchKey) { [weak self] in self?.bilibiliDanmaku }
+        }
     }
 
     private func restorePositionIfNeeded(_ item: AVPlayerItem) {
@@ -5942,6 +6050,14 @@ extension PlaybackSession {
 
     /// Where playback is now, in whichever engine plays.
     var currentSeconds: Double { mpv?.position ?? player.currentTime().seconds }
+
+    /// Where to hand the video over to another screen (AirPlay, DLNA, Play On). `currentSeconds` is 0 while the
+    /// video still opens or its engine or route changes: then it is where it is about to resume (#10608). Once it
+    /// plays, a 0 is the viewer's own: they went back to the start.
+    var castPosition: Double? {
+        CastResume.position(live: isLive, current: currentSeconds,
+                            fallbacks: loading ? [pendingResume, requestedResumePosition, playing?.resumePosition] : [pendingResume])
+    }
 
     func pausePlayback() {
         if let mpv {

@@ -321,6 +321,20 @@ extension View {
 }
 
 extension View {
+    /// Switches in the system's own colour: green on iPhone and iPad, the accent on the Mac. Every switch on
+    /// iPhone and iPad takes it: the neutral accent is near-white in Dark Mode, so a switch tinted with it turned white.
+    @ViewBuilder func settingsSwitch() -> some View {
+        #if os(iOS)
+        tint(.green)
+        #elseif os(macOS)
+        tint(systemAccent)
+        #else
+        self
+        #endif
+    }
+}
+
+extension View {
     /// A filled button outside a settings row, in the system accent. `.borderedProminent` always labels its fill in white,
     /// and the Classic theme's tint is a light grey in Dark Mode, so a button in the app-wide tint read white on grey (#1097).
     @ViewBuilder func prominentButton() -> some View {
@@ -1318,15 +1332,6 @@ extension View {
         self
         #endif
     }
-    /// Switches in the system's own colour: green on iPhone and iPad, the accent on the Mac. Every switch on
-    /// iPhone and iPad takes it: the neutral accent is near-white in Dark Mode, so a switch tinted with it turned white.
-    @ViewBuilder func settingsSwitch() -> some View {
-        #if os(iOS)
-        tint(.green)
-        #else
-        self
-        #endif
-    }
 }
 
 /// The notes under settings switches, shared by Settings and the pages under it.
@@ -1410,6 +1415,7 @@ struct FormSettingsView: View {
     @StoredSetting(PlaybackSpeed.fineControlKey) private var fineSpeedControl = false
     @State private var skipsIntros = false
     @StoredSetting(PlaybackSkipLookup.enabledKey) private var looksUpSkipTimes = false
+    @StoredSetting(FingerprintSkip.enabledKey) private var detectsSkipTimes = false
     @StoredSetting(DolbyVisionFEL.key) private var composesDolbyVisionFEL = true
     @StoredSetting(ObjectAudio.key) private var rendersObjectAudio = false
     @StoredSetting(HeadphoneSurround.key) private var surroundsHeadphones = false
@@ -1957,6 +1963,12 @@ struct FormSettingsView: View {
                 }
                 .settingsSwitch()
                 .settingsAnchor(.playbackRow("lookUpSkipTimes"))
+                // Off unless chosen: recognising reads each episode's opening and ending sound again.
+                Toggle(isOn: $detectsSkipTimes) {
+                    FormLabel(symbol: "waveform", tint: .mint, title: L10n.text("Detect Repeated Intros and Outros"), subtitle: L10n.text("Compares the sound of each episode's opening and ending on this device to find the part that repeats, from the second episode on, then skips it or shows a Skip button. Nothing is uploaded. Each episode's ends are read from the source once more, which uses extra data, so it doesn't run on cellular."))
+                }
+                .settingsSwitch()
+                .settingsAnchor(.playbackRow("fingerprintSkip"))
                 FormLink(symbol: "circle.dotted", tint: .indigo, title: L10n.text("Loading Animation")) { LoadingAnimationSettingsView() }
                 .settingsAnchor(.playbackRow("loadingAnimation"))
                 FormLink(symbol: "play.fill", tint: Brand.indigo, title: L10n.text("Play a URL")) { PlayURLView() }
@@ -3018,7 +3030,7 @@ private extension FormSettingsView {
         add(.watchNow, title: L10n.text("Watch Now"), section: secGeneral,
             keywords: ["home", "watch now", "recommendations", "首页", "推荐", "立即观看"])
         add(.assistant, title: L10n.text("Assistant"), section: secGeneral, subtitle: L10n.text(assistantOn ? "On" : "Off"),
-            keywords: ["assistant", "ai", "chatgpt", "openai", "gpt", "chat", "api key", "model", "助手", "智能", "人工智能", "聊天", "助理", "アシスタント"])
+            keywords: ["assistant", "ai", "chatgpt", "openai", "gpt", "chat", "api key", "model", "mcp", "agent", "claude code", "codex", "智能体", "助手", "智能", "人工智能", "聊天", "助理", "アシスタント"])
         #if !os(tvOS)
         // Two features What's New sent people to Settings for (#3875): the alerts' switch, and the Assistant that
         // subtitle translation needs (the switch itself is in the player's Subtitles menu).
@@ -3072,6 +3084,8 @@ private extension FormSettingsView {
             keywords: ["skip", "intro", "outro", "跳过", "片头", "片尾"])
         add(.playbackRow("lookUpTimes"), title: L10n.text("Look Up Intro and Outro Times Online"), section: secPlayback,
             keywords: ["intro", "outro", "online", "lookup", "片头", "片尾", "在线"])
+        add(.playbackRow("fingerprintSkip"), title: L10n.text("Detect Repeated Intros and Outros"), section: secPlayback,
+            keywords: ["intro", "outro", "detect", "recognise", "fingerprint", "片头", "片尾", "识别"])
         if DolbyVisionFEL.offered(aetherRuns: AetherEngineLoader.isAvailable) {
             add(.playbackRow("dolbyVisionFEL"), title: L10n.text("Full Dolby Vision (FEL)"), section: secPlayback,
                 keywords: ["dolby vision", "dv", "fel", "profile 7", "hdr", "aetherengine", "杜比视界", "杜比", "双层"])
@@ -3287,6 +3301,8 @@ private extension FormSettingsView {
             keywords: ["speed", "step", "0.1", "倍速", "速度", "微调"])
         add(.playbackRow("lookUpSkipTimes"), title: L10n.text("Look Up Intro and Outro Times Online"), section: secPlayback,
             keywords: ["intro", "outro", "online", "lookup", "片头", "片尾", "在线"])
+        add(.playbackRow("fingerprintSkip"), title: L10n.text("Detect Repeated Intros and Outros"), section: secPlayback,
+            keywords: ["intro", "outro", "detect", "recognise", "fingerprint", "片头", "片尾", "识别"])
         add(.playbackRow("loadingAnimation"), title: L10n.text("Loading Animation"), section: secPlayback,
             keywords: ["loading", "spinner", "animation", "加载", "动画"])
         add(.playbackRow("liveLastChannel"), title: L10n.text("Play Last Channel"), section: secPlayback,
@@ -3575,6 +3591,7 @@ struct PlaybackSettingsView: View {
     /// The profile's switch for intros and outros, kept with its times rather than in the app's own defaults.
     @State private var skipsIntros = false
     @StoredSetting(PlaybackSkipLookup.enabledKey) private var looksUpSkipTimes = false
+    @StoredSetting(FingerprintSkip.enabledKey) private var detectsSkipTimes = false
     @StoredSetting(DolbyVisionFEL.key) private var composesDolbyVisionFEL = true
     @StoredSetting(ObjectAudio.key) private var rendersObjectAudio = false
     @StoredSetting(HeadphoneSurround.key) private var surroundsHeadphones = false
@@ -3603,6 +3620,15 @@ struct PlaybackSettingsView: View {
                 .settingsSwitch()
                 .accessibilityIdentifier("settings.onlineSkipTimes")
                 .settingsAnchor(.playbackRow("lookUpTimes"))
+            }
+            // Off unless chosen: recognising reads each episode's opening and ending sound again.
+            SettingsGroup(footer: L10n.text("Compares the sound of each episode's opening and ending on this device to find the part that repeats, from the second episode on, then skips it or shows a Skip button. Nothing is uploaded. Each episode's ends are read from the source once more, which uses extra data, so it doesn't run on cellular.")) {
+                Toggle(isOn: $detectsSkipTimes) {
+                    FormLabel(symbol: "waveform", tint: .mint, title: L10n.text("Detect Repeated Intros and Outros"))
+                }
+                .settingsSwitch()
+                .accessibilityIdentifier("settings.fingerprintSkip")
+                .settingsAnchor(.playbackRow("fingerprintSkip"))
             }
             // Dolby Vision 7 with a full enhancement layer: both layers composed in AetherEngine (Docs/dolby-vision-fel.md).
             if DolbyVisionFEL.offered(aetherRuns: AetherEngineLoader.isAvailable) {
@@ -4724,6 +4750,8 @@ struct SubscriptionDetailView: View {
                     TextField(L10n.text("Name"), text: Binding(get: { current.name }, set: { store.renameSubscription(current, to: $0) }),
                               prompt: Text(SubscriptionEntry(address: current.address).title))
                         .labelsHidden().multilineTextAlignment(.trailing)
+                        // As wide as the row leaves it, whatever it holds: a long name put the row on two lines (#10467).
+                        .frame(minWidth: 0, idealWidth: 120, maxWidth: .infinity)
                 } label: {
                     FormLabel(symbol: "character.cursor.ibeam", tint: .gray, title: L10n.text("Name"))
                 }
@@ -4813,6 +4841,10 @@ struct SubscriptionDetailView: View {
                         SubscriptionSourceVisibilityView(address: current.address, owner: origin)
                     }
                     .accessibilityIdentifier("subscription.sourceVisibility")
+                    FormLink(symbol: "line.3.horizontal.decrease", tint: .purple, title: L10n.text("Source Type"), value: L10n.text("%lld sources", sources.count)) {
+                        SubscriptionSourceKindView(address: current.address, owner: origin)
+                    }
+                    .accessibilityIdentifier("subscription.sourceKind")
                 }
             }
             #endif
@@ -4899,6 +4931,70 @@ struct SubscriptionDetailView: View {
 }
 
 #if !os(tvOS)
+/// Settings › a subscription › Source Type (#9092): file each source under the type the viewer counts it as,
+/// for the recommendation source picker's type filter. Automatic is the detected kind, from the declared
+/// runtime; choosing another type changes only that filter, never how the source runs.
+private struct SubscriptionSourceKindView: View {
+    @Environment(Store.self) private var store
+    let address: String
+    let owner: SubscriptionImportCheck.Origin
+    @State private var filter = ""
+    @State private var page = 0
+
+    var body: some View {
+        Form { Group {
+            if store.importOrigin == owner, let copy = store.documents[address] {
+                let sources = SubscriptionSourceVisibility.sources(in: copy).map { site in
+                    store.sourceAliases.alias(for: site, origin: copy.origin).map { site.aliased($0) } ?? site
+                }
+                let matches = sources.filter {
+                    filter.isEmpty || $0.name.localizedCaseInsensitiveContains(filter)
+                        || $0.subscriptionName.localizedCaseInsensitiveContains(filter)
+                        || $0.sourceKey.localizedCaseInsensitiveContains(filter)
+                }
+                let slice = SubscriptionSourceVisibility.page(of: matches, index: page)
+                Section {
+                    if matches.isEmpty { Text(L10n.text("No Results")).foregroundStyle(.secondary) }
+                    if slice.count > 1 {
+                        HStack {
+                            Button(L10n.text("Previous")) { page = slice.index - 1 }.disabled(slice.index == 0)
+                            Spacer()
+                            Text(L10n.text("%lld of %lld pages", slice.index + 1, slice.count)).foregroundStyle(.secondary)
+                            Spacer()
+                            Button(L10n.text("Next")) { page = slice.index + 1 }.disabled(slice.index + 1 == slice.count)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    ForEach(slice.sites, id: \.sourceKey) { site in
+                        Picker(selection: Binding(
+                            get: { store.sourceKindOverrides.override(for: site, origin: copy.origin) },
+                            set: { store.sourceKindOverrides.set($0, for: site, origin: copy.origin) })) {
+                            Text(L10n.text("Automatic") + " · " + RecommendationSourceKind.kind(of: site).title)
+                                .tag(RecommendationSourceKind?.none)
+                            ForEach(RecommendationSourceKind.allCases, id: \.self) { kind in
+                                Text(kind.title).tag(Optional(kind))
+                            }
+                        } label: {
+                            Text(site.name)
+                        }
+                        .disabled(store.importing)
+                        .accessibilityIdentifier("subscription.sourceKind." + SourceLists.accessibilityID(SourceFolders.key(site, origin: copy.origin)))
+                    }
+                } header: {
+                    Text(L10n.text("%lld of %lld", matches.count, sources.count))
+                } footer: {
+                    Text(L10n.text("Automatic follows each source's declared runtime. A type you choose here only changes the recommendation source picker's type filter; how the source runs is unchanged."))
+                }
+            } else {
+                Text(L10n.text("Not loaded yet")).foregroundStyle(.secondary)
+            }
+        }.settingsRows() }
+        .settingsForm(L10n.text("Source Type"))
+        .pageSearchable(text: $filter, prompt: L10n.text("Filter Sources"))
+        .onChange(of: filter) { _, _ in page = 0 }
+    }
+}
+
 /// Edit the existing hide choices for one cached subscription. This does not change its on/off switch, its
 /// priority over duplicates, or the document it fetched. Filters and pages are local to the open view.
 private struct SubscriptionSourceVisibilityView: View {
@@ -5573,6 +5669,7 @@ struct TVSettingsView: View {
     @StoredSetting(CloudSync.enabledKey) private var syncsWithICloud = true
     @State private var skipsIntros = false
     @StoredSetting(PlaybackSkipLookup.enabledKey) private var looksUpSkipTimes = false
+    @StoredSetting(FingerprintSkip.enabledKey) private var detectsSkipTimes = false
     @StoredSetting(DolbyVisionFEL.key) private var composesDolbyVisionFEL = true
     @StoredSetting(ObjectAudio.key) private var rendersObjectAudio = false
     @StoredSetting(HeadphoneSurround.key) private var surroundsHeadphones = false
@@ -5593,6 +5690,9 @@ struct TVSettingsView: View {
     @StoredSetting(PreferredCloudLine.key) private var preferredCloudLine = PreferredCloudLine.standard.rawValue
 
     @StoredSetting(DownloadLibrary.cachesNextKey) private var cachesNext = false
+    // The remote's skip buttons step by this much (#10694), as on iPhone, iPad and Mac; the player
+    // already reads it, this page just never showed it.
+    @StoredSetting(SkipInterval.key) private var skipInterval = SkipInterval.standard
     var body: some View {
         TVSettingsLayout {
             TVSettingsHero()
@@ -5687,6 +5787,14 @@ struct TVSettingsView: View {
                     }
                 TVSettingsToggle(title: L10n.text("Skip Ad Segments"), isOn: $skipsAds)
                     .accessibilityIdentifier("settings.skipAds")
+                // Selecting the row moves to the next choice, as the other choice rows here do (#10694).
+                TVSettingsAction(title: L10n.text("Skip Interval"),
+                                 value: L10n.text("%lld s", Int(SkipInterval.seconds(skipInterval)))) {
+                    let all = SkipInterval.choices
+                    let current = SkipInterval.seconds(skipInterval)
+                    skipInterval = all[((all.firstIndex(of: current) ?? 0) + 1) % all.count]
+                }
+                .accessibilityIdentifier("settings.skipInterval")
                 TVSettingsToggle(title: L10n.text("Keep Controls Visible"), isOn: $keepsControlsVisible)
                     .accessibilityIdentifier("settings.keepControlsVisible")
                 TVSettingsToggle(title: L10n.text("Hide Fast Lines"), isOn: $hideFastLines)
@@ -5757,6 +5865,10 @@ struct TVSettingsView: View {
             // Off unless chosen: each lookup tells three outside services what plays (#2653).
             TVSettingsSection(footer: L10n.text("Looks up a TV episode's or movie's intro and outro times in TheIntroDB, IntroDB and TheOtherDB, which then learn what you play. Their times show a Skip button; they don't skip by themselves.")) {
                 TVSettingsToggle(title: L10n.text("Look Up Intro and Outro Times Online"), isOn: $looksUpSkipTimes)
+            }
+            // Off unless chosen: recognising reads each episode's opening and ending sound again.
+            TVSettingsSection(footer: L10n.text("Compares the sound of each episode's opening and ending on this device to find the part that repeats, from the second episode on, then skips it or shows a Skip button. Nothing is uploaded. Each episode's ends are read from the source once more, which uses extra data, so it doesn't run on cellular.")) {
+                TVSettingsToggle(title: L10n.text("Detect Repeated Intros and Outros"), isOn: $detectsSkipTimes)
             }
             TVSettingsSection(footer: L10n.text("Shows the video's format, resolution, frame rate and bitrate in a corner of the player.") + " " + L10n.text("Shows the download speed and the video's bitrate on one small line in a corner of the player.") + " " + L10n.text("Video Tags are the short labels above the progress bar in full screen, such as 4K and H265.")) {
                 TVSettingsLink(title: L10n.text("Subtitle Style")) { SubtitleStyleView() }

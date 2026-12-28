@@ -1367,6 +1367,7 @@
 "Finding the live stream" = "Finding the live stream";
 "Getting the file from the drive" = "Getting the file from the drive";
 "Repackaging the video for this device" = "Repackaging the video for this device";
+"The video could not be converted for this device. Switch the player engine or try another line." = "The video could not be converted for this device. Switch the player engine or try another line.";
 "Reading the video" = "Reading the video";
 "Preparing the cached video for this device · %lld%%" = "Preparing the cached video for this device · %lld%%";
 "Opening the cached video" = "Opening the cached video";
@@ -2141,8 +2142,6 @@
 "Start Over" = "Start Over";
 "Hide Sources That Aren't Working (%lld)" = "Hide Sources That Aren't Working (%lld)";
 "Sources come from your subscriptions, so a source is hidden rather than deleted. To delete a whole subscription, open it in Settings." = "Sources come from your subscriptions, so a source is hidden rather than deleted. To delete a whole subscription, open it in Settings.";
-"This Source Is Hidden" = "This Source Is Hidden";
-"It stays out of Watch Now and search. Hidden sources are listed at the end of the Sources page." = "It stays out of Watch Now and search. Hidden sources are listed at the end of the Sources page.";
 
 /* Subtitle archives (#576 M1b) */
 "The archive is damaged." = "The archive is damaged.";
@@ -2860,6 +2859,8 @@
 
 // Online intro and outro times, opt-in (#2653).
 "Look Up Intro and Outro Times Online" = "Look Up Intro and Outro Times Online";
+"Detect Repeated Intros and Outros" = "Detect Repeated Intros and Outros";
+"Compares the sound of each episode's opening and ending on this device to find the part that repeats, from the second episode on, then skips it or shows a Skip button. Nothing is uploaded. Each episode's ends are read from the source once more, which uses extra data, so it doesn't run on cellular." = "Compares the sound of each episode's opening and ending on this device to find the part that repeats, from the second episode on, then skips it or shows a Skip button. Nothing is uploaded. Each episode's ends are read from the source once more, which uses extra data, so it doesn't run on cellular.";
 "Looks up a TV episode's or movie's intro and outro times in TheIntroDB, IntroDB and TheOtherDB, which then learn what you play. Their times show a Skip button; they don't skip by themselves." = "Looks up a TV episode's or movie's intro and outro times in TheIntroDB, IntroDB and TheOtherDB, which then learn what you play. Their times show a Skip button; they don't skip by themselves.";
 
 // What the online intro and outro lookup found (#2653).
@@ -4499,6 +4500,10 @@
 "Play Original Quality…" = "Play Original Quality…";
 "Quark TV Sign-In" = "Quark TV Sign-In";
 "UC TV Sign-In" = "UC TV Sign-In";
+"Original Quality TV Sign-Ins" = "Original Quality TV Sign-Ins";
+"Lets this subscription's JAR sources play original quality with your UC TV or Quark TV sign-in. Other sign-ins stay in the source's own Config Center." = "Lets this subscription's JAR sources play original quality with your UC TV or Quark TV sign-in. Other sign-ins stay in the source's own Config Center.";
+"UC TV" = "UC TV";
+"Quark TV" = "Quark TV";
 "Full Dolby Vision (FEL)" = "Full Dolby Vision (FEL)";
 "Dolby Vision profile 7 with a full enhancement layer (FEL, the two-layer format of UHD Blu-ray discs) plays in AetherEngine with both layers put together, as it was graded, also when the Player Engine is Automatic. Off, only its base layer plays." = "Dolby Vision profile 7 with a full enhancement layer (FEL, the two-layer format of UHD Blu-ray discs) plays in AetherEngine with both layers put together, as it was graded, also when the Player Engine is Automatic. Off, only its base layer plays.";
 "Lossless Atmos & DTS:X" = "Lossless Atmos & DTS:X";
@@ -5179,12 +5184,12 @@
 "T-shirts and Pro" = "T-shirts and Pro";
 "T-Shirt" = "T-Shirt";
 "T-Shirt + Pro" = "T-Shirt + Pro";
-"Worldwide shipping included" = "Worldwide shipping included";
+"Free shipping in mainland China" = "Free shipping in mainland China";
 "Every Pro feature, for life. After paying on ifdian, enter the order number in Settings › Account." = "Every Pro feature, for life. After paying on ifdian, enter the order number in Settings › Account.";
 "Buy Now" = "Buy Now";
 "You Have Pro" = "You Have Pro";
 "On Sale Soon" = "Coming Soon";
-"Save %@, worldwide shipping included" = "Save %@, worldwide shipping included";
+"Save %@, free shipping in mainland China" = "Save %@, free shipping in mainland China";
 "Pull it, or swipe to see the next one" = "Pull it, or swipe to see the next one";
 "Show Back" = "Show Back";
 "Show Front" = "Show Front";
@@ -5434,3 +5439,50 @@
 "The name is too long. Keep it under %lld characters." = "The name is too long. Keep it under %lld characters.";
 "This name isn't allowed. Choose another." = "This name isn't allowed. Choose another.";
 "Enter a name with letters or numbers." = "Enter a name with letters or numbers.";
+"Plan to Watch" = "Plan to Watch";
+"Finished Watching" = "Finished Watching";
+"Connect to Trakt" = "Connect to Trakt";
+"Keep what you watch on Trakt, and see your watch history here." = "Keep what you watch on Trakt, and see your watch history here.";
+"Nothing watched yet. Movies and episodes show up here once you have seen most of one." = "Nothing watched yet. Movies and episodes show up here once you have seen most of one.";
+"Trakt didn't answer. Your history will show when it does." = "Trakt didn't answer. Your history will show when it does.";
+"Connect Agents" = "Connect Agents";
+"Let Other Agents In" = "Let Other Agents In";
+"Let agents such as Claude Code control Yingxia from your computer." = "Let agents such as Claude Code control Yingxia from your computer.";
+"Claude Code, Codex, Cursor and other agents can control Yingxia on this device: search, play, change settings and manage sources. They need no model set up here." = "Claude Code, Codex, Cursor and other agents can control Yingxia on this device: search, play, change settings and manage sources. They need no model set up here.";
+"An agent's changes are asked about on this device. When this is off, they aren't until Yingxia closes; removing things and overwriting scripts always is." = "An agent's changes are asked about on this device. When this is off, they aren't until Yingxia closes; removing things and overwriting scripts always is.";
+"Leave this page open and you can use other apps: the agent stays connected, which uses more battery." = "Leave this page open and you can use other apps: the agent stays connected, which uses more battery.";
+"Activity" = "Activity";
+"All Activity" = "All Activity";
+"Nothing Yet" = "Nothing Yet";
+"The last 20 things agents did since Yingxia opened." = "The last 20 things agents did since Yingxia opened.";
+"For MCP clients that take an address: send the key as a bearer token. The prompt needs none of this." = "For MCP clients that take an address: send the key as a bearer token. The prompt needs none of this.";
+"Others on the Wi-Fi could read the key, so turn this on only at home. The prompt works without it and never sends the key." = "Others on the Wi-Fi could read the key, so turn this on only at home. The prompt works without it and never sends the key.";
+"Agents that have the old key or address can no longer connect. Copy the prompt again for yours." = "Agents that have the old key or address can no longer connect. Copy the prompt again for yours.";
+"Accept the Key over Wi-Fi" = "Accept the Key over Wi-Fi";
+"MCP Server" = "MCP Server";
+"New Key" = "New Key";
+"Copy Prompt" = "Copy Prompt";
+"Connect from Anywhere" = "Connect from Anywhere";
+"Internet Address" = "Internet Address";
+"Sign In to Yingxia" = "Sign In to Yingxia";
+"With your Yingxia account, the computer can be on any network. Messages go through Yingxia's server, which keeps none of them. Otherwise it has to be on the same Wi-Fi." = "With your Yingxia account, the computer can be on any network. Messages go through Yingxia's server, which keeps none of them. Otherwise it has to be on the same Wi-Fi.";
+"Paste the prompt to your agent, such as Claude Code, Codex or Cursor, on your computer. It holds the key to this app: give it only to your own agent." = "Paste the prompt to your agent, such as Claude Code, Codex or Cursor, on your computer. It holds the key to this app: give it only to your own agent.";
+"Ready" = "Ready";
+"This Mac" = "This Mac";
+"Waiting for Your Answer" = "Waiting for Your Answer";
+"It couldn't start (%@). Turn it off and on again." = "It couldn't start (%@). Turn it off and on again.";
+"Scan with your phone to get the prompt for your agent." = "Scan with your phone to get the prompt for your agent.";
+"An Agent Is Asking" = "An Agent Is Asking";
+"Allow All Changes Until Yingxia Closes" = "Allow All Changes Until Yingxia Closes";
+"Not Allowed" = "Not Allowed";
+"Also send to Bilibili" = "Also send to Bilibili";
+"Also send to Bilibili as %@" = "Also send to Bilibili as %@";
+"Sends to Bilibili as %@" = "Sends to Bilibili as %@";
+"Sign in to Bilibili in Settings to send it there too." = "Sign in to Bilibili in Settings to send it there too.";
+"Sent to Yingxia, but not to Bilibili: %@" = "Sent to Yingxia, but not to Bilibili: %@";
+"Automatic follows each source's declared runtime. A type you choose here only changes the recommendation source picker's type filter; how the source runs is unchanged." = "Automatic follows each source's declared runtime. A type you choose here only changes the recommendation source picker's type filter; how the source runs is unchanged.";
+"Any Time" = "Any Time";
+"Last 7 Days" = "Last 7 Days";
+"Last Read" = "Last Read";
+"From Source" = "From Source";
+"Removes this filter" = "Removes this filter";

@@ -821,6 +821,7 @@ struct NovelExploreSourcePickerTV: View {
     @Environment(\.dismiss) private var dismiss
     @State private var store = NovelStore.shared
     @State private var query = ""
+    @FocusState private var focused: String?
 
     private var shown: [NovelSource] {
         store.explorable.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
@@ -841,6 +842,8 @@ struct NovelExploreSourcePickerTV: View {
                                   footer: L10n.text("Their chapters are recordings, which play in the music player.")) { rows(audio) }
             }
         }
+        // On the source being browsed, as the comic source picker does (#10511).
+        .defaultFocus($focused, current)
     }
 
     private func rows(_ sources: [NovelSource]) -> some View {
@@ -851,6 +854,7 @@ struct NovelExploreSourcePickerTV: View {
                     store.exploreSource = item.key
                     dismiss()
                 }
+                .focused($focused, equals: item.key)
                 .accessibilityAddTraits(chosen ? .isSelected : [])
             }
         }
@@ -866,13 +870,18 @@ struct NovelExploreSourcePicker: View {
     @Environment(\.dismiss) private var dismiss
     @State private var store = NovelStore.shared
     @State private var query = ""
+    /// The source in use has been on screen since the list opened (#10511).
+    @State private var currentShown = false
 
     private var shown: [NovelSource] {
         (onlyAudio ? store.audioExplorable : store.explorable).filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
     }
 
     var body: some View {
+        // Opens on the source in use rather than at the top, as the video source picker does (#9625).
+        let target = query.isEmpty ? SourcePickerScroll.target(picked: current, visibleKeys: shown.map(\.key)) : nil
         MusicSheet(title: L10n.text("Book Sources"), symbol: "text.book.closed") {
+            ScrollViewReader { proxy in
             List {
                 Section {
                     HStack(spacing: 8) {
@@ -895,8 +904,22 @@ struct NovelExploreSourcePicker: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .id(item.key)
+                        .onAppear { if item.key == current { currentShown = true } }
                     }
                 }
+            }
+            // One `scrollTo` as the sheet appears comes before the lazy rows are laid out and is dropped, so ask
+            // again, a tenth of a second apart, until the source in use has been on screen (about a second at most).
+            .task(id: target) {
+                guard let target, !currentShown else { return }
+                for _ in 0..<12 {
+                    await Task.yield()
+                    proxy.scrollTo(target, anchor: .center)
+                    try? await Task.sleep(for: .milliseconds(100))
+                    if currentShown || Task.isCancelled { return }
+                }
+            }
             }
         }
     }
@@ -1351,10 +1374,6 @@ struct NovelShelfView: View {
     var startsEditing = false
     @State private var store = NovelStore.shared
     @State private var reading: NovelReading?
-    /// While on, a card ticks instead of opening, so a full shelf can be emptied at once (#1845).
-    @State private var editing = false
-    @State private var selected: Set<String> = []
-    @State private var confirming = false
     @State private var started = false
     /// A full shelf is long: a search finds a book by its title or author, as typed or by pinyin (#7271).
     @State private var query = ""
@@ -1362,6 +1381,11 @@ struct NovelShelfView: View {
     /// (#2168, #6181, #7369). They appear only on a shelf that holds both kinds.
     private enum ShelfKind { case all, books, audio }
     @State private var kind = ShelfKind.all
+    #if !os(tvOS)
+    /// The filter by time or source (#10675), and Edit: a card then ticks instead of opening, so a full shelf can be
+    /// emptied at once (#1845).
+    @State private var picks = ReadingPicks()
+    #endif
     /// The shelf's order (#8490), kept across visits.
     @StoredSetting("novel.shelfSort") private var sort = NovelLibrary.ShelfSort.recent
     private var shelf: [NovelLibrary.ShelfBook] { NovelLibrary.sorted(store.shelf, by: sort) }
@@ -1369,12 +1393,27 @@ struct NovelShelfView: View {
         let all = shelf, audio = all.filter(\.book.isAudio).count
         // With one kind left the chips go, so its choice goes with them.
         let mixed = audio > 0 && audio < all.count
-        let entries = all.filter { onlyAudio ? $0.book.isAudio : (!mixed || kind == .all || $0.book.isAudio == (kind == .audio)) }
+        var entries = all.filter { onlyAudio ? $0.book.isAudio : (!mixed || kind == .all || $0.book.isAudio == (kind == .audio)) }
+        #if !os(tvOS)
+        entries = picks.filter(entries, key: { $0.book.sourceKey }, updated: { $0.updated })
+        #endif
         let typed = SourceNameMatch.Query(query)
         guard !typed.isEmpty else { return entries }
         SourceNameMatch.warm(entries.flatMap { [$0.book.name, $0.book.author] })
         return entries.filter { SourceNameMatch.matches(typed, $0.book.name) || SourceNameMatch.matches(typed, $0.book.author) }
     }
+    private var filtered: Bool {
+        #if os(tvOS)
+        false
+        #else
+        picks.filters
+        #endif
+    }
+    #if !os(tvOS)
+    private var sources: [String] {
+        ReadingHistoryFilter.sourceKeys(store.shelf.filter { !onlyAudio || $0.book.isAudio }) { $0.book.sourceKey }
+    }
+    #endif
     var body: some View {
         let shown = shown
         let all = shelf
@@ -1418,15 +1457,24 @@ struct NovelShelfView: View {
                 .padding(.top, Layout.gutter)
             }
             #endif
-            if shown.isEmpty && query.isEmpty && onlyAudio {
+            #if !os(tvOS)
+            ReadingFilterTags(picks: picks, name: store.name(of:)).padding(.top, Layout.gutter)
+            if shown.isEmpty, query.isEmpty, picks.filters {
+                EmptyResults(symbol: "line.3.horizontal.decrease", title: L10n.text("No Matches"), action: L10n.text("Show All"),
+                             actionSymbol: "xmark") { withAnimation(ContinuousMotion.rows) { picks.showAll() } }
+            }
+            #endif
+            if shown.isEmpty && query.isEmpty && onlyAudio && !filtered {
                 EmptyResults(symbol: "headphones", title: L10n.text("No Audiobooks Yet"),
                              message: L10n.text("Audiobooks you add to the Bookshelf from a book source appear here.")) { EmptyView() }
             }
             LazyVGrid(columns: NovelLayout.columns, alignment: .leading, spacing: Layout.gridRowSpacing) {
                 ForEach(shown) { entry in
-                    NovelShelfBookLink(entry: entry, reading: $reading, ticked: editing ? selected.contains(entry.id) : nil) {
-                        if !selected.insert(entry.id).inserted { selected.remove(entry.id) }
-                    }
+                    #if os(tvOS)
+                    NovelShelfBookLink(entry: entry, reading: $reading)
+                    #else
+                    NovelShelfBookLink(entry: entry, reading: $reading, ticked: picks.editing ? picks.selected.contains(entry.id) : nil) { picks.toggle(entry.id) }
+                    #endif
                 }
             }
             .padding(Layout.gutter)
@@ -1435,17 +1483,14 @@ struct NovelShelfView: View {
         .catalogSearchable(text: $query, prompt: L10n.text("Title or author"))
         .background { Backdrop() }
         .screenTitle(L10n.text(onlyAudio ? "Audiobooks" : "Bookshelf"))
-        .onAppear { if startsEditing, !started { started = true; editing = true } }
         .shelfReader($reading)
         #if !os(tvOS)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                if editing {
+                if picks.editing {
                     HStack(spacing: 14) {
-                        Button(L10n.text("Done")) { editing = false; selected = [] }
-                        Button(L10n.text("Remove %lld books", selected.count), role: .destructive) { confirming = true }
-                            .disabled(selected.isEmpty)
-                            .accessibilityIdentifier("novel.shelf.removeSelection")
+                        ReadingFilterButton(picks: picks, sources: sources, name: store.name(of:))
+                        Button(L10n.text("Done")) { picks.finish() }.accessibilityIdentifier("novel.shelf.done")
                     }
                 } else {
                     HStack(spacing: 14) {
@@ -1461,19 +1506,28 @@ struct NovelShelfView: View {
                         }
                         .accessibilityLabel(L10n.text("Sort By"))
                         .accessibilityIdentifier("novel.shelf.sort")
-                        Button(L10n.text("Edit")) { editing = true }
+                        ReadingFilterButton(picks: picks, sources: sources, name: store.name(of:))
+                        Button(L10n.text("Edit")) { picks.editing = true }
                             .accessibilityIdentifier("novel.shelf.edit")
                     }
                 }
             }
         }
-        .confirmationDialog(L10n.text("Remove %lld books from the Bookshelf?", selected.count), isPresented: $confirming, titleVisibility: .visible) {
-            Button(L10n.text("Remove from Bookshelf"), role: .destructive) {
-                store.removeAll(store.shelf.filter { selected.contains($0.id) })
-                selected = []
-                editing = false
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if picks.editing {
+                ReadingSelectionBar(picks: picks, shown: shown.map(\.id), action: L10n.text("Remove %lld books", picks.selected.count),
+                                    question: L10n.text("Remove %lld books from the Bookshelf?", picks.selected.count),
+                                    confirm: L10n.text("Remove from Bookshelf")) {
+                    withAnimation(ContinuousMotion.rows) { store.removeAll(store.shelf.filter { picks.selected.contains($0.id) }) }
+                    picks.finish()
+                }
             }
         }
+        .animation(.smooth(duration: 0.25), value: picks.editing)
+        .onAppear { if startsEditing, !started { started = true; picks.editing = true } }
+        // Not while a search is typed: books are ticked over several searches.
+        .onChange(of: shown.map(\.id)) { _, ids in if query.isEmpty, !picks.selected.isEmpty { picks.keep(ids) } }
+        .onChange(of: sources) { _, keys in picks.keepSource(among: keys) }
         #endif
     }
 }

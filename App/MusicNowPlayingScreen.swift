@@ -142,9 +142,10 @@ struct MusicNowPlayingScreen: View {
                         .mask { lyricsMask }
                         .ignoresSafeArea(.container, edges: .vertical)
                     VStack(spacing: 0) {
+                        // The small cover and the song's name stay while the controls fade, so the song being sung is
+                        // still named (#10020).
                         header(music, compact: true)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lyricsHeader = $0 }
-                            .modifier(MusicChromeFade(hidden: lyricsAlone))
                         Spacer(minLength: 0)
                         VStack(spacing: 0) { controls(music) }
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { lyricsControls = $0 }
@@ -156,7 +157,7 @@ struct MusicNowPlayingScreen: View {
             } else {
                 VStack(spacing: 0) {
                     if let panel {
-                        header(music, compact: true).modifier(MusicChromeFade(hidden: lyricsAlone))
+                        header(music, compact: true).modifier(MusicChromeFade(hidden: lyricsAlone && panel != .lyrics))
                         panelView(panel, music)
                     } else {
                         Spacer(minLength: 12)
@@ -173,7 +174,7 @@ struct MusicNowPlayingScreen: View {
         }
         // Over a whole iPad the scrubber, the buttons and the lines would run from edge to edge: they keep a column.
         .frame(maxWidth: sideways ? nil : Self.column)
-        .overlay { artwork(music).opacity(lyricsAlone ? 0 : 1) }
+        .overlay { artwork(music).opacity(lyricsAlone && panel != .lyrics ? 0 : 1) }
         .frame(maxWidth: .infinity)
         // Any touch on the page wakes the faded controls, the buttons under it still taking theirs.
         // The whole page is the tap area, blank ground included, not only the lines and buttons.
@@ -750,57 +751,22 @@ private struct MusicShuffleButton: View {
 }
 
 /// The list's repeat, at the end of the bottom row (#4871, #7890): a tap turns starting over after the last song on or off;
-/// Repeat One moved to the play order button. Off is drawn as two arrows pointing right, so it reads apart from Repeat
-/// All; on it is lit as the play order is (#6253).
+/// Repeat One moved to the play order button. On it is lit as the play order is (#6253).
 private struct MusicRepeatButton: View {
-    private static let iconSize: CGFloat = 17
     let music: MusicPlaybackSession
     let tint: Color
 
     var body: some View {
         Button { music.toggleListRepeat() } label: {
-            MusicBarFace(on: music.activeListRepeat, tint: tint) { symbol }
+            MusicBarFace(on: music.activeListRepeat, tint: tint) {
+                MusicRepeatSymbol(on: music.activeListRepeat)
+            }
         }
         .buttonStyle(.plain)
         .accessibilityLabel(L10n.text("Repeat"))
         .accessibilityValue(L10n.text(music.activeListRepeat ? "Repeat All" : "Repeat Off"))
         .accessibilityHint(L10n.text("Switches to %@.", L10n.text(music.activeListRepeat ? "Repeat Off" : "Repeat All")))
         .accessibilityIdentifier("music.repeatBadge")
-    }
-
-    @ViewBuilder private var symbol: some View {
-        if !music.activeListRepeat {
-            let arrowScale = Self.iconSize / 12
-            Canvas { context, size in
-                let lineWidth = 1.34 * arrowScale
-                let start = lineWidth / 2
-                let tip = size.width
-                let headBase = tip - 4 * arrowScale
-                let headHalfHeight = 3 * arrowScale
-                let cornerRadius = 0.65 * arrowScale
-                var shafts = Path()
-                var heads = Path()
-                for centerY in [size.height / 4, size.height * 3 / 4] {
-                    let center = CGPoint(x: headBase, y: centerY)
-                    let top = CGPoint(x: headBase, y: centerY - headHalfHeight)
-                    let point = CGPoint(x: tip, y: centerY)
-                    let bottom = CGPoint(x: headBase, y: centerY + headHalfHeight)
-                    shafts.move(to: CGPoint(x: start, y: centerY))
-                    shafts.addLine(to: CGPoint(x: headBase + start, y: centerY))
-                    heads.move(to: center)
-                    heads.addArc(tangent1End: top, tangent2End: point, radius: cornerRadius)
-                    heads.addArc(tangent1End: point, tangent2End: bottom, radius: cornerRadius)
-                    heads.addArc(tangent1End: bottom, tangent2End: center, radius: cornerRadius)
-                    heads.closeSubpath()
-                }
-                context.stroke(shafts, with: .foreground, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                context.fill(heads, with: .foreground)
-            }
-            .frame(width: 13 * arrowScale, height: 12 * arrowScale)
-        } else {
-            Image(systemName: "repeat")
-                .font(.system(size: Self.iconSize, weight: .semibold))
-        }
     }
 }
 
