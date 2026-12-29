@@ -101,19 +101,7 @@ struct WatchNowTVPage: View {
         case .pinnedSources:
             let pinned = store.orderedSites(config).filter { store.pinnedSources.contains($0, origin: config.origin) }
             if !pinned.isEmpty {
-                VStack(alignment: .leading, spacing: 0) {
-                    WatchNowTVHeading(title: L10n.text("Pinned Sources"))
-                    LazyVGrid(columns: Layout.cardColumns, spacing: Layout.cardSpacing) {
-                        ForEach(pinned) { site in
-                            RouteLink { SiteView(site: site, origin: config.origin, jarURL: config.spiderURL) } label: { SiteCard(site: site, marksPinned: false) }
-                                .tileButton().contextMenu { PinSourceButton(site: site, origin: config.origin) }
-                                .accessibilityIdentifier("home.pinned." + site.key)
-                        }
-                    }
-                    .padding(.horizontal, DiscoverLayout.gutter).padding(.vertical, 24)
-                    .focusSection()
-                }
-                .accessibilityIdentifier("home.pinnedSources")
+                PinnedSourcesCards(pinned: pinned, config: config) { WatchNowTVHeading(title: L10n.text("Pinned Sources")) }
             }
         case .recommendations: RecommendationsView(config: config, rails: true).id("recommendations")
         case .favorites:
@@ -122,6 +110,32 @@ struct WatchNowTVPage: View {
                     ForEach(Array(store.homeFavorites.prefix(20))) { WatchNowTVFavorite(item: $0) }
                 }
                 .id("favorites")
+            }
+        case .mangaRecent:
+            let comics = MangaStore.shared.history
+            if !comics.isEmpty {
+                WatchNowTVRail(title: HomeSection.mangaRecent.title, seeAll: WatchNowTVSeeAll(height: WatchNowTVCover.height) { store.section = .manga }) {
+                    ForEach(Array(comics.prefix(20))) { progress in
+                        RouteLink { MangaDetailView(comic: progress.comic) } label: {
+                            WatchNowTVCover(title: progress.comic.title, detail: MangaProgressText.short(progress), poster: nil, comic: progress.comic)
+                        }
+                        .cardButton()
+                    }
+                }
+                .id("mangaRecent")
+            }
+        case .novelRecent:
+            let novels = NovelLibrary.recentlyRead(NovelStore.shared.shelf)
+            if !novels.isEmpty {
+                WatchNowTVRail(title: HomeSection.novelRecent.title, seeAll: WatchNowTVSeeAll(height: WatchNowTVCover.height) { store.section = .novels }) {
+                    ForEach(Array(novels.prefix(20))) { entry in
+                        RouteLink { NovelDetailView(book: entry.book) } label: {
+                            WatchNowTVCover(title: entry.book.name, detail: NovelProgressText.short(entry), poster: nil, book: entry.book)
+                        }
+                        .cardButton()
+                    }
+                }
+                .id("novelRecent")
             }
         case .mangaFavorites:
             let comics = MangaStore.shared.favorites

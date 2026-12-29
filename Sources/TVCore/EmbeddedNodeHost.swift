@@ -65,7 +65,7 @@ public actor EmbeddedNodeHost {
             "settings": .string(settingsPath),
             "profile": .string(root.appendingPathComponent("Profiles/" + key).path),
             // Saved Quark/UC/Baidu sign-ins, which bundles with a config center take as their own.
-            "cloudAccounts": .string(CloudDriveAccounts.pluginFileURL.path),
+            "cloudAccounts": .string(LentSubscriptions.shared.contains(origin) ? "" : CloudDriveAccounts.pluginFileURL.path),
             "proxy": Self.systemProxy(), "params": .object(params.mapValues(JSONValue.string)),
             // The drive sign-ins this source's subscription may read through `ENV` (worker.mjs).
             "drives": DriveAccess.call?.payload ?? .object([:]),
@@ -95,6 +95,28 @@ public actor EmbeddedNodeHost {
         Diagnostics.shared.record(.info, "jar.request", "source=\(site.key) node \(kind) complete duration=\(started.duration(to: .now)) bytes=\(text.utf8.count)")
         return try JSONDecoder().decode([String: JSONValue].self, from: Data(text.utf8))
     }
+
+    #if os(tvOS)
+    /// The host checks both the active worker's profile and its current port before opening a phone session.
+    public func openPanel(client: CatalogClient, page: URL, host: String, id: UUID) async throws -> URL {
+        let bundle = try client.site.scriptURL(origin: client.origin)
+        let key = PluginChecksum.sha256(Data((bundle.absoluteString + "\n" + client.origin.absoluteString).utf8))
+        let body = try JSONEncoder().encode([
+            "openPanel": id.uuidString, "page": page.absoluteString, "host": host,
+            "profile": Self.storageRoot.appendingPathComponent("Profiles/" + key).path
+        ])
+        let answer = try await send(body, to: start(), controlOnly: true)
+        guard let address = try JSONDecoder().decode([String: JSONValue].self, from: answer)["result"]?.string,
+              let url = URL(string: address) else { throw URLError(.cannotConnectToHost) }
+        return url
+    }
+
+    public func closePanel(id: UUID) async {
+        guard let current = try? await control?.value,
+              let body = try? JSONEncoder().encode(["closePanel": id.uuidString]) else { return }
+        _ = try? await send(body, to: current, controlOnly: true)
+    }
+    #endif
 
     /// A bundle's media proxy address at the port the bundle listens on now. iOS takes back a suspended app's listening
     /// sockets and Node then listens again on new ports, so an episode that was playing when the screen went off can't

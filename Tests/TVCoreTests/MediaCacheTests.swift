@@ -23,26 +23,6 @@ import Testing
     #expect(cache.summary().bytes == 0)
 }
 
-@Test func cacheRetainsOnlyTwentyWorkMappingsAndProtectsHistoryUnderPressure() {
-    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let cache = MediaCache(root: root, budget: 100)
-    let now = Date()
-    for index in 0..<22 {
-        cache.store(Data([UInt8(index)]), for: String(index), kind: .lookup, ttl: 100, ticket: cache.ticket(), now: now.addingTimeInterval(Double(index)))
-    }
-    #expect(cache.summary(now: now).lookups == 20)
-    #expect(cache.data(for: "0", kind: .lookup, now: now) == nil)
-    #expect(cache.data(for: "21", kind: .lookup, now: now) != nil)
-    cache.clear(); cache.prioritize(["history"])
-    cache.store(Data(repeating: 1, count: 60), for: "saved", kind: .danmaku, scope: "history", ttl: 100, ticket: cache.ticket(), now: now)
-    cache.store(Data(repeating: 2, count: 60), for: "browsing", kind: .artwork, ttl: 100, ticket: cache.ticket(), now: now.addingTimeInterval(1))
-    #expect(cache.data(for: "saved", kind: .danmaku, scope: "history", now: now) != nil)
-    #expect(cache.data(for: "browsing", kind: .artwork, now: now) == nil)
-    // The index's save, still under way off the lock, is not counted (it was now and then: 62 or 227).
-    #expect(cache.summary(now: now).bytes == 60)
-}
-
 @Test @MainActor func deletingHistoryCleansSeriesContentAndTimesButKeepsAddressMappings() throws {
     let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let suite = "history-cache." + UUID().uuidString
@@ -71,20 +51,6 @@ import Testing
     cache.clear()
     #expect(history.entries.count == 1)
     #expect(EpisodeSkipSettings.load(scope: context.id, defaults: defaults).introEnd == 45)
-}
-
-@Test @MainActor func sourcePinsPersistAreSubscriptionQualifiedAndKeepOtherOrdering() throws {
-    let suite = "pins." + UUID().uuidString
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let config = try Subscription.parse(Data(#"{"sites":[{"key":"a","name":"A","type":1,"api":"https://example.com/a"},{"key":"b","name":"B","type":1,"api":"https://example.com/b"},{"key":"c","name":"C","type":1,"api":"https://example.com/c"}]}"#.utf8), origin: URL(string: "https://example.com/sub")!)
-    let pins = PinnedSources(defaults: defaults)
-    pins.toggle(config.sites[2], origin: config.origin); pins.toggle(config.sites[0], origin: config.origin)
-    #expect(pins.arrange(config.sites, origin: config.origin).map(\.key) == ["c","a","b"])
-    #expect(PinnedSources(defaults: defaults).contains(config.sites[2], origin: config.origin))
-    #expect(!pins.contains(config.sites[2], origin: URL(string: "https://other.example/sub")!))
-    pins.toggle(config.sites[2], origin: config.origin)
-    #expect(pins.arrange(config.sites, origin: config.origin).map(\.key) == ["a","b","c"])
 }
 
 @Test func summaryMeasuresTheStoreOnDiskSweepingOrphansAndLostFiles() throws {

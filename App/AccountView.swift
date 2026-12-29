@@ -549,6 +549,7 @@ struct AccountView: View {
             Toggle(isOn: shown) {
                 Label { Text(L10n.text("Show Me in Supporters")) } icon: { SettingsIcon(symbol: "heart.fill", tint: MemberCard.goldGlow) }
             }
+            .settingsSwitch()
             .disabled(accounts.busy)
             #endif
         }
@@ -565,6 +566,7 @@ struct AccountView: View {
             Toggle(isOn: shown) {
                 Label { Text(L10n.text("Show Me on Leaderboards")) } icon: { SettingsIcon(symbol: "trophy.fill", tint: Brand.amber) }
             }
+            .settingsSwitch()
             .disabled(accounts.busy)
             .accessibilityIdentifier("account.leaderboard.shown")
             .id("account.leaderboard") // `-qaScrollTo account.leaderboard`
@@ -595,17 +597,20 @@ struct AccountView: View {
             Toggle(isOn: sharing) {
                 Label { Text(L10n.text("Share What I Watch")) } icon: { SettingsIcon(symbol: "person.2.fill", tint: .teal) }
             }
+            .settingsSwitch()
             .disabled(accounts.busy)
             if social.sharing {
                 Toggle(isOn: history) {
                     Label { Text(L10n.text("Show History on My Profile")) } icon: { SettingsIcon(symbol: "clock.arrow.circlepath", tint: .indigo) }
                 }
+                .settingsSwitch()
                 .disabled(accounts.busy)
                 .accessibilityIdentifier("account.audience.history")
                 if social.showsHistory, social.shelf != nil {
                     Toggle(isOn: shelf) {
                         Label { Text(L10n.text("Show Songs and Books on My Profile")) } icon: { SettingsIcon(symbol: "music.note", tint: .pink) }
                     }
+                    .settingsSwitch()
                     .disabled(accounts.busy)
                     .accessibilityIdentifier("account.audience.shelf")
                 }
@@ -623,6 +628,7 @@ struct AccountView: View {
         Toggle(isOn: $showFaces) {
             Label { Text(L10n.text("Show Who Watched")) } icon: { SettingsIcon(symbol: "person.crop.circle.badge.checkmark", tint: .orange) }
         }
+        .settingsSwitch()
         .accessibilityIdentifier("account.audience.showFaces")
         #endif
     }
@@ -635,6 +641,7 @@ struct AccountView: View {
         Toggle(isOn: $showOnTitlePages) {
             Label { Text(L10n.text("Show Who Watched on Title Pages")) } icon: { SettingsIcon(symbol: "person.2.fill", tint: .orange) }
         }
+        .settingsSwitch()
         .accessibilityIdentifier("account.audience.showOnTitlePages")
         #endif
     }
@@ -648,6 +655,7 @@ struct AccountView: View {
         Toggle(isOn: $showPopularShelves) {
             Label { Text(L10n.text("Show Popular Songs and Albums")) } icon: { SettingsIcon(symbol: "music.note.list", tint: .pink) }
         }
+        .settingsSwitch()
         .accessibilityIdentifier("account.audience.showPopularShelves")
         #endif
     }
@@ -833,11 +841,12 @@ struct AccountView: View {
 
     /// Not private: `-qaPage account-feedback` (QAAccountFeedback) opens it by itself.
     func feedbackPage(_ feedback: Account.Feedback) -> some View {
-        SettingsPage(title: L10n.text("Your Feedback"), symbol: "paperplane.fill",
+        let sent = Feedback.sent().filter { $0.key != nil }
+        return SettingsPage(title: L10n.text("Your Feedback"), symbol: "paperplane.fill",
                      subtitle: L10n.text("%lld sent · %lld adopted", feedback.sent, feedback.used), glassCards: true) {
             SettingsGroup(footer: feedbackNote(feedback)) {
                 ForEach(feedback.issues) { issue in
-                    issueRow(issue)
+                    issueRow(issue, sent: sent.first { $0.number == issue.number })
                 }
             }
         }
@@ -917,7 +926,7 @@ struct AccountView: View {
         #endif
     }
 
-    @ViewBuilder private func issueRow(_ issue: Account.Feedback.Issue) -> some View {
+    @ViewBuilder private func issueRow(_ issue: Account.Feedback.Issue, sent: Feedback.Sent?) -> some View {
         let day = Date(timeIntervalSince1970: issue.sent).formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: L10n.locale))
         // No title yet (GitHub not asked): the number leads, so it isn't said twice.
         let label = SettingsRow(symbol: Self.statusSymbol(issue.status), tint: Self.statusTint(issue.status),
@@ -930,7 +939,14 @@ struct AccountView: View {
         // focusable, as the Licenses and How Points Work pages do (TVReadingRowStyle).
         Button {} label: { label }.buttonStyle(TVReadingRowStyle())
         #else
-        if let url = URL(string: "https://github.com/jo32/tvbox-silicon/issues/\(issue.number)") {
+        if let sent {
+            DisclosureGroup {
+                AccountFeedbackThread(item: sent)
+                    .padding(.vertical, 8)
+            } label: {
+                label
+            }
+        } else if let url = URL(string: "https://github.com/jo32/tvbox-silicon/issues/\(issue.number)") {
             Link(destination: url) { label.contentShape(Rectangle()) }.buttonStyle(.plain)
         } else {
             label

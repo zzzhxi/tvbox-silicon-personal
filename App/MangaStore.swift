@@ -22,6 +22,14 @@ import TVCore
             self.selectedSource = visibleSources.first?.key
         }
     }
+    /// What a comic search matches: the title, or the author in the subtitle, as book search offers (#10039).
+    var searchDimension: CatalogSearchDimension = CatalogSearchDimension(rawValue: UserDefaults.standard.string(forKey: "manga.searchDimension") ?? "") ?? .title {
+        didSet { UserDefaults.standard.set(searchDimension.rawValue, forKey: "manga.searchDimension") }
+    }
+    /// How closely a comic search filters source answers, as book search offers (#10039).
+    var searchMode: CatalogSearchMode = CatalogSearchMode(rawValue: UserDefaults.standard.string(forKey: "manga.searchMode") ?? "") ?? .fuzzy {
+        didSet { UserDefaults.standard.set(searchMode.rawValue, forKey: "manga.searchMode") }
+    }
     private(set) var cloudLibraries = CloudComicLibraries()
     private(set) var repositories: [URL] = MangaSources.shared.repositories
     /// Where the open profile keeps its comics; the main profile's until the store opens another (`open`).
@@ -296,6 +304,32 @@ import TVCore
         var readChanged = false
         for id in ids { readChanged = readChapters.forget(id) || readChanged }
         if readChanged { shelfStore.save(read: readChapters) }
+    }
+    /// Taking several comics off the shelf at once (#10742): each goes the way removing it by hand
+    /// would — favorite, history and bookmarks together — with the saves and sync notices sent once
+    /// for the batch. Cached chapters stay, so a cached comic can still stand under Cached.
+    func removeFromShelf(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        for progress in history where ids.contains(progress.id) { YearLogStore.shared.forget(ReadingCommunity.Book(progress.comic)) }
+        var shelf = MangaShelfState(favorites: favorites, history: history, bookmarks: bookmarks, read: readChapters, updates: updates)
+        let changed = shelf.remove(ids)
+        guard changed.favorites || changed.history || changed.bookmarks else { return }
+        if changed.favorites {
+            favorites = shelf.favorites
+            shelfStore.save(favorites: favorites)
+            NotificationCenter.default.post(name: Self.favoritesChanged, object: nil)
+        }
+        if changed.history {
+            history = shelf.history
+            shelfStore.save(history: history)
+            NotificationCenter.default.post(name: Self.historyChanged, object: nil)
+        }
+        if changed.bookmarks {
+            bookmarks = shelf.bookmarks
+            shelfStore.save(bookmarks: bookmarks)
+        }
+        if shelf.read != readChapters { readChapters = shelf.read; shelfStore.save(read: readChapters) }
+        if shelf.updates != updates { updates = shelf.updates; shelfStore.save(updates: updates) }
     }
     func clearHistory() {
         YearLogStore.shared.forgetAll(.comic)
@@ -598,6 +632,9 @@ struct MangaCover: View {
     var atOnce = false
     @State private var loaded: CGImage?
     @State private var missing: String?
+    #if os(macOS)
+    @Environment(\.coverPicture) private var coverPicture
+    #endif
     /// Covers that didn't come, and when: a book turned out on its shelf is another view of one just asked for, and
     /// neither waits for it again nor asks again within a minute.
     @MainActor private static var misses: [String: Date] = [:]
@@ -612,6 +649,9 @@ struct MangaCover: View {
         TVCoverImage(image: image ?? (draws ? DrawnCover.picture(title: title, author: small ? "" : author, wordless: small) : nil), symbol: "book.closed")
         .task(id: key) { await load() }
         #else
+        #if os(macOS)
+        let _ = coverPicture?.picture = image
+        #endif
         ZStack {
             if let image {
                 Rectangle().fill(Color(white: 0.2))
@@ -886,7 +926,7 @@ struct MangaShelfPage: View {
             .padding(Layout.gutter)
             .frame(maxWidth: Layout.maxWidth).frame(maxWidth: .infinity)
         }
-        .catalogSearchable(text: $query, prompt: L10n.text("Comic title or author"))
+        .browseSearchable(text: $query, prompt: L10n.text("Comic title or author"))
         .background { Backdrop() }
         .screenTitle(title)
     }

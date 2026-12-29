@@ -144,7 +144,7 @@ struct PlayerEpisodesSheet: View {
                 Text(L10n.text("Episodes")).font(.headline).lineLimit(1)
                 Spacer(minLength: 0)
                 EpisodeSheetLayoutButton(listOnly: $listOnly).buttonStyle(DockedCircleStyle())
-                Button(action: close) { Image(systemName: "xmark") }
+                Button(action: close) { PlayerIcon.image("xmark") }
                     .buttonStyle(DockedCircleStyle())
                     .keyboardShortcut(.cancelAction)
                     .accessibilityLabel(L10n.text("Close"))
@@ -218,7 +218,7 @@ struct PlayerEpisodesSheet: View {
                     Text("\(items.count)").font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
                     Spacer(minLength: 8)
                     Button { reversesEpisodes.toggle(); page = nil } label: {
-                        Image(systemName: "arrow.up.arrow.down")
+                        PlayerIcon.image("arrow.up.arrow.down")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(reversesEpisodes ? Brand.accent : Color.secondary)
                             .frame(minWidth: 32, minHeight: 32).contentShape(Rectangle())
@@ -301,7 +301,7 @@ struct PlayerEpisodesSheet: View {
                     Text("\(items.count)").font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
                     Spacer(minLength: 8)
                     Button { reversesEpisodes.toggle(); page = nil } label: {
-                        Image(systemName: "arrow.up.arrow.down")
+                        PlayerIcon.image("arrow.up.arrow.down")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(reversesEpisodes ? Brand.accent : Color.secondary)
                             .frame(minWidth: 32, minHeight: 32).contentShape(Rectangle())
@@ -381,8 +381,9 @@ struct PlayerEpisodesSheet: View {
             EpisodePagesColumn {
                 header(catalog, title: SeasonTitles.title(catalog.video.name, following: flag, among: allFlags), count: items.count, offersCovers: !listOnly && items.count > 1 && !tmdbPending(catalog) && tmdb.episodeTiles(items, among: episodes).isEmpty)
                 if flags.count > 1 {
-                    SourceStrip(items: flags.map { .init(id: $0, name: $0.isEmpty ? L10n.text("Play") : $0) }, selection: flag) {
-                        selectedFlag = $0; page = nil
+                    SourceStrip(items: flags.map { .init(id: $0, name: $0.isEmpty ? L10n.text("Play") : $0) }, selection: flag) { line in
+                        selectedFlag = line; page = nil
+                        switchLine(to: line, episodes: episodes, current: current)
                     }
                     .contentMargins(.horizontal, 16, for: .scrollContent).scrollClipDisabled()
                     .padding(.horizontal, -16)
@@ -407,6 +408,21 @@ struct PlayerEpisodesSheet: View {
         .id("\(flag)|\(tiles)|\(shownPage ?? -1)|\(listOnly)")
     }
 
+    /// Choosing another line (a quality such as P1 or P2) plays the same episode on it (#10535), instead of
+    /// only browsing that line until an episode is tapped. The match is `EpisodePlaylist.alternates`': the
+    /// exact name, else a unique episode number, else a single-episode film on both lines. No unique match
+    /// plays nothing and the sheet stays open on the chosen line, so a switch never lands on a wrong episode.
+    /// A season is not a mirror line: choosing one only browses it, as on the video's page (#5715).
+    private func switchLine(to line: String, episodes: [Episode], current: Episode?) {
+        guard let current, line != current.flag,
+              !SeasonTitles.isSeasonChange(from: current.flag, to: line),
+              let context = playing.historyContext,
+              let same = EpisodePlaylist(episodes).alternates(for: context).first(where: { $0.flag == line })
+        else { return }
+        picked = true
+        store.selectEpisode(same, from: playing)
+    }
+
     /// The pages of a long series as a row of tabs, which `EpisodePagesColumn` keeps at the top of the sheet (#5013).
     private func pageTabs(_ pages: [Range<Int>], _ shownPage: Int) -> some View {
         EpisodePageTabs(pages: pages, selection: shownPage, reversed: reversesEpisodes) { page = $0 }
@@ -425,7 +441,7 @@ struct PlayerEpisodesSheet: View {
                 Button { showsSeasons = true } label: {
                     HStack(spacing: 3) {
                         Text(L10n.text("Other Seasons"))
-                        Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+                        PlayerIcon.image("chevron.down").font(.caption.weight(.semibold))
                     }
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Brand.accent)
@@ -439,7 +455,7 @@ struct PlayerEpisodesSheet: View {
             if tmdb.details != nil { TMDBBadge() }
             if offersCovers {
                 Button { showsEpisodeCovers.toggle() } label: {
-                    Image(systemName: showsEpisodeCovers ? "photo.fill" : "photo")
+                    PlayerIcon.image(showsEpisodeCovers ? "photo.fill" : "photo")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(showsEpisodeCovers ? Brand.accent : Color.secondary)
                         .frame(minWidth: 32, minHeight: 32).contentShape(Rectangle())
@@ -451,7 +467,7 @@ struct PlayerEpisodesSheet: View {
                 .accessibilityIdentifier("episodes.covers")
             }
             Button { reversesEpisodes.toggle(); page = nil } label: {
-                Image(systemName: "arrow.up.arrow.down")
+                PlayerIcon.image("arrow.up.arrow.down")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(reversesEpisodes ? Brand.accent : Color.secondary)
                     .frame(minWidth: 32, minHeight: 32).contentShape(Rectangle())
@@ -559,7 +575,7 @@ struct EpisodeSheetLayoutButton: View {
 
     var body: some View {
         Button { listOnly.toggle() } label: {
-            Image(systemName: listOnly ? "square.grid.2x2" : "list.bullet")
+            PlayerIcon.image(listOnly ? "square.grid.2x2" : "list.bullet")
         }
         .help(title)
         .accessibilityLabel(title)
