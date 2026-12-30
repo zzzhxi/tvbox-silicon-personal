@@ -3,6 +3,25 @@ import Testing
 @testable import TVCore
 
 struct WatchRoomTests {
+    @Test func remoteRoomCodeEntry() {
+        #expect(WatchRoom.code(in: " k7pq-2m9x ") == "K7PQ2M9X")
+        #expect(WatchRoom.code(in: WatchRoom.spaced("K7PQ2M9X")) == "K7PQ2M9X")
+        for invalid in ["", "K7PQ2M9", "K7PQ2M9XX", "K7PQ0M9X"] {
+            #expect(WatchRoom.code(in: invalid) == nil)
+        }
+    }
+
+    @Test func roomTracksMatchAcrossSourcesWithoutSharingNames() throws {
+        let host = TrackLabel.Option(displayName: "private", language: "chi", title: "SDH")
+        let hint = try #require(WatchTracks.hint(host))
+        #expect(hint == "zh:2")
+        let options = [TrackLabel.Option(displayName: "", language: "zh", title: nil),
+                       TrackLabel.Option(displayName: "", language: "zh-TW", title: "SDH")]
+        #expect(WatchTracks.match(hint, in: options) == 1)
+        #expect(WatchTracks.match("zh-hans:2", in: options) == nil)
+        #expect(WatchTracks.match("ja:0", in: options) == nil)
+    }
+
     @Test func aSubscriptionIsLentOnlyFromAPublicAddress() throws {
         for address in ["https://source.example/sub.json?key=1", "http://203.0.114.9:8080/a", "https://source.example/iptv.m3u%7CUser-Agent=okhttp", "http://[2606:4700::1]/a"] {
             #expect(WatchShared(address: address) != nil, "\(address)")
@@ -19,9 +38,9 @@ struct WatchRoomTests {
         let lent = try #require(WatchShared(address: "https://source.example/sub.json", site: "a", video: "42"))
         #expect(WatchCommand.share(lent).text.contains("source.example") && WatchCommand.share(nil).text == #"{"type":"share"}"#)
         let told = WatchEvent.read(#"{"type":"shared","shared":{"address":"https://source.example/sub.json","site":"a","video":"42","by":"x"}}"#)
-        guard case .shared(let shared?, off: false) = told?.event else { Issue.record("not read"); return }
+        guard case .shared(let shared?, off: false, grants: nil) = told?.event else { Issue.record("not read"); return }
         #expect(shared.isSame(as: lent) && shared.by == "x")
-        #expect(WatchEvent.read(#"{"type":"shared","off":true}"#)?.event == .shared(nil, off: true))
+        #expect(WatchEvent.read(#"{"type":"shared","off":true}"#)?.event == .shared(nil, off: true, grants: nil))
     }
 
     @Test func aLentSourceGetsNothingAndIsNotRemembered() async throws {
@@ -71,6 +90,33 @@ struct WatchRoomTests {
 
     private func episode(_ name: String, flag: String = "L1") -> Episode { Episode(id: flag + name, name: name, address: "a://" + name, flag: flag) }
 
+    @Test func guestUsesOnlyAvailableLinesForTheRoomEpisode() {
+        let title = WatchTitle(name: "Show", season: 2, episode: 2)
+        let all = [episode("EP02", flag: "夸父原1"), episode("EP02", flag: "UC"),
+                   episode("EP02", flag: "第1季"), episode("EP01", flag: "HD"), episode("EP02", flag: "HD"),
+                   episode("EP03", flag: "SD")]
+        #expect(title.guestEpisodes(in: all, lent: false) { $0 == .uc } == [all[1], all[4], all[0]])
+        #expect(title.guestEpisodes(in: all, lent: false) { _ in false } == [all[4], all[0], all[1]])
+        #expect(title.guestEpisodes(in: all, lent: true) { _ in
+            Issue.record("A loan asked about the viewer's accounts")
+            return true
+        } == [all[4]])
+    }
+
+    @Test func driveOnlyLoanIsNotReadyAndCredentialsAreNeverOffered() {
+        let drives = ["Quark", "优汐", "百度网盘", "阿狸", "115网盘"].map { episode("HD", flag: $0) }
+        let film = WatchTitle(name: "Film")
+        #expect(film.guestEpisodes(in: drives, lent: true) { _ in true }.isEmpty)
+        #expect(film.guestEpisodes(in: drives, lent: false) { _ in false } == drives)
+        #expect(film.guestEpisodes(in: drives, lent: false) { $0 == .pan115 } == [drives[4]] + drives[0...3])
+        let base = "https://source.example/sub"
+        for suffix in ["?quarkCookie=private", "?COOKIE%3Dprivate", "%7Ccookie=private&extra=x", "?BDUSS=private"] {
+            #expect(WatchShared(address: base + suffix) == nil)
+            #expect(WatchShared(address: base, site: "s", video: base + suffix) == nil)
+            #expect(WatchShared(address: base, list: base + suffix) == nil)
+        }
+    }
+
     @Test func aTitleNeverSaysWhereItPlaysFrom() throws {
         // Discover's own addresses use TMDB's other name.
         #expect(WatchTitle(name: "X", backdrop: URL(string: "https://images.tmdb.org/t/p/w1280/b.jpg")).backdrop?.absoluteString == "https://image.tmdb.org/t/p/w1280/b.jpg")
@@ -94,6 +140,38 @@ struct WatchRoomTests {
         let shown = WatchTitle(name: "Film").at(film.episodes[0], in: film)
         #expect(shown.episode == nil && shown.episodeName == nil)
         #expect(shown.episode(in: [episode("正片")])?.name == "正片")
+    }
+
+    @Test func aLinedUpOffsetIsRememberedPerTitle() {
+        var memory = WatchAheadMemory()
+        let show = WatchTitle(name: "Show", tmdb: 42, kind: "tv", season: 1, episode: 2)
+        #expect(memory.ahead(for: show) == 0)
+        memory.remember(12, for: show)
+        // The same copy next episode, and after a round trip through what is stored.
+        #expect(memory.ahead(for: WatchTitle(name: "Show", tmdb: 42, kind: "tv", season: 1, episode: 3)) == 12)
+        #expect(WatchAheadMemory.decoded(from: memory.encoded()).ahead(for: show) == 12)
+        // Another season, another title and live start at zero; live keeps nothing.
+        #expect(memory.ahead(for: WatchTitle(name: "Show", tmdb: 42, kind: "tv", season: 2, episode: 1)) == 0)
+        #expect(memory.ahead(for: WatchTitle(name: "Film", tmdb: 42, kind: "movie")) == 0)
+        memory.remember(30, for: WatchTitle(name: "Channel", kind: "live"))
+        #expect(memory.ahead(for: WatchTitle(name: "Channel", kind: "live")) == 0)
+        // Without TMDB the name and year tell titles apart; lining back up to zero forgets.
+        let named = WatchTitle(name: "Show", year: 2024, kind: "tv", season: 1, episode: 1)
+        memory.remember(-5, for: named)
+        #expect(memory.ahead(for: WatchTitle(name: "Show", year: 2024, kind: "tv", season: 1, episode: 9)) == -5)
+        #expect(memory.ahead(for: WatchTitle(name: "Show", year: 2025, kind: "tv", season: 1, episode: 1)) == 0)
+        memory.remember(0, for: show)
+        #expect(memory.ahead(for: show) == 0)
+        // Nothing stored yet (an older app), or unreadable: empty, and offsets stay in the lined-up range.
+        #expect(WatchAheadMemory.decoded(from: nil).ahead(for: named) == 0)
+        #expect(WatchAheadMemory.decoded(from: Data("junk".utf8)).ahead(for: named) == 0)
+        memory.remember(999, for: show)
+        #expect(memory.ahead(for: show) == 600)
+        // Full: the least recently lined up goes first.
+        for id in 0...WatchAheadMemory.limit { memory.remember(1, for: WatchTitle(name: "T\(id)", tmdb: 1000 + id, kind: "movie")) }
+        #expect(memory.offsets.count == WatchAheadMemory.limit)
+        #expect(memory.ahead(for: WatchTitle(name: "T0", tmdb: 1000, kind: "movie")) == 0)
+        #expect(memory.ahead(for: WatchTitle(name: "T\(WatchAheadMemory.limit)", tmdb: 1000 + WatchAheadMemory.limit, kind: "movie")) == 1)
     }
 
     @Test func messagesFromTheServerAreRead() throws {

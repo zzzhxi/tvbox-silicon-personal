@@ -27,6 +27,14 @@ struct EmbyVersionsTests {
         #expect(EpisodeFileInfo.size("4K [21.5 GB]") == "21.5G")
     }
 
+    /// A version the server hasn't looked into joins the line its name gives, not one called Other (#10946).
+    @Test func aVersionWithoutStreamsGoesByItsName() {
+        func episode(_ id: String, _ sources: [[String: Any]]) -> [String: Any] { ["Id": id, "Name": id, "Type": "Episode", "IsFolder": false, "MediaSources": sources] }
+        let bare: [[String: Any]] = [["Id": "a", "Name": "4K / 5.7 Mbps, HEVC"], ["Id": "b", "Name": "1080p / 1.7 Mbps, HEVC"]]
+        let lines = Emby.folder([episode("e1", [source("c", width: 3840, height: 2160), source("d", width: 1920, height: 1080)]), episode("e2", bare)], server: server).versions
+        #expect(lines.map(\.label) == ["4K", "1080P"])
+    }
+
     /// A Blu-ray kept as its folder comes as the disc's main title, an M2TS.
     @Test func aBlurayFolderPlaysAsItsStream() {
         let drive = CloudFilesDrive.alist(server)
@@ -55,4 +63,15 @@ struct EmbyVersionsTests {
         #expect(Emby.subtitles(item, id: "m1@s2", server: server).map { value($0, "id") } == ["m1#s2#7"])
         #expect(Emby.subtitles(["Id": "m1"], id: "m1", server: server).isEmpty)
     }
+}
+
+/// A server that sends the player to another host keeps the account's token to itself.
+@Test func theTokenStaysWithTheServer() {
+    var original = URLRequest(url: URL(string: "http://emby.example:8096/Videos/1/stream")!)
+    original.setValue("secret", forHTTPHeaderField: "X-Emby-Token")
+    var moved = original
+    moved.url = URL(string: "https://cdn.example/file")
+    #expect(MediaServerRedirect.request(moved, from: original).value(forHTTPHeaderField: "X-Emby-Token") == nil)
+    moved.url = URL(string: "https://emby.example/Videos/1/stream")
+    #expect(MediaServerRedirect.request(moved, from: original).value(forHTTPHeaderField: "X-Emby-Token") == "secret")
 }

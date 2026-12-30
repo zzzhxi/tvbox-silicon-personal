@@ -172,6 +172,8 @@ export class WatchRoom {
 
   async webSocketMessage(socket: WebSocket, data: string | ArrayBuffer): Promise<void> {
     const { room } = this, id = socket.deserializeAttachment() as string;
+    // A replaced socket can still have a goodbye queued for the same seat.
+    if (socket.readyState !== WebSocket.OPEN) return;
     if (!room || typeof data !== "string" || data.length > MESSAGE_LIMIT || !this.afford(socket)) return;
     let message: Record<string, unknown>;
     try { message = JSON.parse(data); } catch { return; }
@@ -227,7 +229,8 @@ export class WatchRoom {
   }
 
   private tell(outs: Out[], sender?: WebSocket): void {
-    for (const { to, message } of outs) {
+    for (const { to, message, only } of outs) {
+      if (only !== undefined) { for (const socket of this.state.getWebSockets(only)) send(socket, message); continue; }
       if (to === "me") { if (sender) send(sender, message); continue; }
       const data = JSON.stringify(message);
       for (const socket of this.state.getWebSockets()) if (to === "all" || socket !== sender) send(socket, data);

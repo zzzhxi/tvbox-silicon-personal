@@ -56,6 +56,11 @@ struct WatchStation {
     struct Wave: Identifiable, Equatable { let id = UUID(); let by: String; let reaction: WatchReaction; let lean = Double.random(in: -1...1) }
 
     private(set) var stage = Stage.none
+    var followsAudio = false { didSet { if !followsAudio { audioOverride.restore() } } }
+    var followsSubtitles = false { didSet { if !followsSubtitles { subtitleOverride.restore() } } }
+    @ObservationIgnored private let audioOverride = RoomTrackOverride()
+    @ObservationIgnored private let subtitleOverride = RoomTrackOverride()
+    @ObservationIgnored private var publishedTracks: WatchTracks?
     private(set) var room: WatchRoom?
     private(set) var you = ""
     private(set) var reconnecting = false
@@ -86,11 +91,14 @@ struct WatchStation {
     private(set) var wanted: WatchTitle?
     /// Seconds this viewer's copy runs ahead of the others'.
     private(set) var ahead = 0.0
+    /// Lined up before, per title: kept on this device for the next room of the same title.
+    @ObservationIgnored private var aheadMemory = WatchAheadMemory.decoded(from: UserDefaults.standard.data(forKey: WatchTogether.aheadKey))
+    private static let aheadKey = "watchTogether.aheadByTitle"
     /// Said in the player for a moment: "Alex paused".
     private(set) var notice: String?
-    /// Whether this viewer's rooms may use their source while they host. Kept for the next room.
-    private(set) var sharesSource = UserDefaults.standard.object(forKey: WatchTogether.sharesKey) as? Bool ?? true
-    private static let sharesKey = "watchTogether.sharesSource"
+    /// Who the host is about to lend their source to, asked in the lobby or in the player.
+    struct LoanQuestion { let person: WatchPerson; let inPlayer: Bool }
+    var asksToLend: LoanQuestion?
     /// The host's source is being opened.
     private(set) var borrowing = false
     private(set) var borrowFailed = false
@@ -114,8 +122,10 @@ struct WatchStation {
     @ObservationIgnored private var lender: String?
     @ObservationIgnored private var loan: (address: String, config: Subscription, isLent: Bool)?
     /// What the room was last told, or told that it can't have.
-    @ObservationIgnored private var saidShared = false
     @ObservationIgnored private var saidUnshareable = false
+    @ObservationIgnored private var saidMissing: Set<String> = []
+    /// The subscription the host said yes to: another one needs its own.
+    @ObservationIgnored private var agreed: String?
     private enum Entry { case new, code(String, pass: String?) }
 
     // MARK: Who
@@ -166,6 +176,7 @@ struct WatchStation {
         }
         wanted = title
         self.copy = copy
+        restoreAhead(for: title)
         begin(.new)
     }
 
@@ -180,6 +191,7 @@ struct WatchStation {
         }
         wanted = title
         self.station = station
+        restoreAhead(for: title)
         begin(.new)
     }
 
@@ -241,6 +253,7 @@ struct WatchStation {
     }
 
     private func fail(_ failure: WatchRoomService.Failure) {
+        resetTracks(leaving: true)
         connection?.leave(); connection = nil
         room = nil
         if usesLent {
@@ -275,25 +288,32 @@ struct WatchStation {
     func wake() { connection?.wake() }
 
     func leave(closing: Bool = true) {
+        resetTracks(leaving: true)
         let givesBack = usesLent && inPlayer
         opening?.cancel(); search?.cancel(); starting?.cancel()
         connection?.leave(); connection = nil
         sources?.stop(); sources = nil
-        WatchSharePlay.shared.end(everyone: isHost)
+        WatchSharePlay.shared.end(everyone: isHost && others.isEmpty)
         if closing { hide() }
         stage = .none; room = nil; you = ""; copy = nil; station = nil; from = 0; wanted = nil; entry = nil; countdown = nil; reconnecting = false
         lines = []; fresh = []; waves = []; arrivals = []; muted = []; unread = 0; chatOpen = false; playError = nil; notice = nil
         finding = .looking; status = .choosing; ahead = 0; sync = WatchSync(); ended = false
-        lender = nil; loan = nil; borrowing = false; borrowFailed = false; saidShared = false; saidUnshareable = false
+        lender = nil; loan = nil; borrowing = false; borrowFailed = false; saidUnshareable = false; saidMissing = []; agreed = nil; asksToLend = nil
         // What was lent goes with the room.
         if givesBack { store?.playing = nil }
     }
 
     func show() {
         guard !showsLobby else { return }
-        // What plays now makes way: the lobby can't open over a player that then goes with it.
-        if store?.playing != nil, !inPlayer { store?.playing = nil }
         showsLobby = true
+        #if os(macOS)
+        // The room's film has its own window here and plays on.
+        if store?.playing != nil, !inPlayer { store?.playing = nil }
+        #else
+        // What plays now makes way, the room's own title too: a watch page's video would move into the full-screen player
+        // while the lobby is up, and that player took the lobby with it when it went (#11026, #11092).
+        if store?.playing != nil { store?.playing = nil }
+        #endif
         store?.watchLobbyPresented = true
         #if !os(macOS)
         if let store { WatchLobbyPresenter.shared.present(store) }
@@ -321,14 +341,43 @@ struct WatchStation {
         switch event {
         case .hello(let you, let fresh):
             let first = room == nil
+            let missedStart = room?.started == false && fresh.started
+            let lostLoan = (usesLent || borrowing) && fresh.shared?.lends != true && fresh.people.contains { $0.id == lender }
             self.you = you
+            resetTracks(leaving: room?.host != fresh.host && fresh.host == you)
             let titleChanged = room?.title.isSame(as: fresh.title) == false
             withAnimation(ContinuousMotion.settle) { room = fresh; stage = .room }
+            restoreAhead(for: fresh.title)
             // Back after a gap: what was said meanwhile, without what is here already.
             let known = Set(lines.map(\.id))
             lines += fresh.messages.map(Line.message).filter { !known.contains($0.id) }
             sync.roomChanged(at: now)
-            if first || titleChanged { find() } else { tell(status, always: true); share() }
+            asksToLend = nil
+            if agreed == nil, isHost, lends, let shared = fresh.shared, shared.lends { agreed = shared.address }
+            if first { find(); return }
+            if lostLoan { heard(nil, off: true); room?.shared = fresh.shared }
+            if titleChanged {
+                starting?.cancel(); countdown = nil
+                sync.reset(); ended = false
+                status = .finding
+                follow(fresh.title)
+            } else {
+                tell(status, always: true)
+                share()
+            }
+            // A snapshot replaces events missed during the gap. Keep deliberate lobby visits intact.
+            if missedStart, !inPlayer {
+                sync.reset(); ended = false
+                if hasCopy { start() }
+                else {
+                    let pending = search
+                    starting = Task {
+                        await pending?.value
+                        guard !Task.isCancelled, hasCopy, !inPlayer else { return }
+                        start()
+                    }
+                }
+            }
         case .people(let people, let host):
             guard let before = room else { return }
             let came = people.filter { person in !before.people.contains { $0.id == person.id } }
@@ -337,12 +386,17 @@ struct WatchStation {
                 room?.people = people
                 room?.host = host
             }
+            room?.grants?.removeAll { id in !people.contains { $0.id == id } }
+            if host != you { room?.grants = nil; agreed = nil; asksToLend = nil }
+            else if let asked = asksToLend, !people.contains(where: { $0.id == asked.person.id }) { asksToLend = nil }
             for person in came { say(L10n.text("%@ joined", Self.name(person))); arrived(person.id) }
             for person in went { say(L10n.text("%@ left the room", Self.name(person))) }
             if before.host != host, let now = people.first(where: { $0.id == host }) {
+                resetTracks(leaving: host == you)
                 say(host == you ? L10n.text("You're the host now") : L10n.text("%@ is the host now", Self.name(now)))
                 share()
             }
+            for person in people where person.status == .missing { sayMissing(person) }
         case .start(let play):
             room?.started = true
             room?.play = play
@@ -355,17 +409,23 @@ struct WatchStation {
             guard let by = play.by, by != you, let person = person(by) else { return }
             if seek { flash(L10n.text("%@ moved to %@", Self.name(person), EpisodeSkipSettings.formatTime(play.position))) }
             else if before?.playing != play.playing { flash(play.playing ? L10n.text("%@ pressed Play", Self.name(person)) : L10n.text("%@ paused", Self.name(person))) }
+        case .tracks(let tracks):
+            room?.tracks = tracks
         case .title(let title, let play):
+            resetTracks()
             // Where the last title was says nothing about this one; the room takes it back too, a moment later.
             if let before = room?.title, !title.isLive, before.name != title.name || before.tmdb != title.tmdb || before.season != title.season { room?.shared = nil }
             withAnimation(ContinuousMotion.settle) { room?.title = title }
             room?.play = play
             sync.reset(); ended = false
+            restoreAhead(for: title)
             // The room marked everyone but the one who chose it as finding it.
             if play.by != you { status = .finding }
             if let by = play.by, by != you, let person = person(by) { flash(L10n.text("%@ chose %@", Self.name(person), Self.episodeText(title) ?? title.name)) }
             follow(title)
-        case .shared(let shared, let off): heard(shared, off: off)
+        case .shared(let shared, let off, let grants):
+            if let grants { room?.grants = grants }
+            heard(shared, off: off)
         case .chat(let message): received(message)
         case .react(let by, let reaction): if !muted.contains(by) { wave(by, reaction) }
         case .lock(let locked):
@@ -443,6 +503,15 @@ struct WatchStation {
         ahead = min(600, max(-600, ahead + seconds))
         sync.ahead = ahead
         sync.roomChanged(at: now)
+        if let title {
+            aheadMemory.remember(ahead, for: title)
+            if let data = aheadMemory.encoded() { UserDefaults.standard.set(data, forKey: Self.aheadKey) }
+        }
+    }
+    /// The offset lined up for this title last time; another title, or live, starts at zero.
+    private func restoreAhead(for title: WatchTitle?) {
+        ahead = title.map { aheadMemory.ahead(for: $0) } ?? 0
+        sync.ahead = ahead
     }
 
     /// The host's Play: everyone sees the countdown.
@@ -465,6 +534,7 @@ struct WatchStation {
     }
 
     private func change(to title: WatchTitle) {
+        restoreAhead(for: title)
         connection?.send(.title(title))
     }
     /// An episode picked in the lobby.
@@ -485,17 +555,22 @@ struct WatchStation {
         if let episode = room.title.episode(in: copy.line) ?? room.title.episode(in: copy.video.episodes) { copy.episode = episode }
         search?.cancel(); sources?.stop()
         self.copy = copy
+        playError = nil
         found(.ready)
     }
 
     func choose(_ candidate: SourceTitleMatch.Candidate) {
         guard let store, let title = room?.title else { return }
         search?.cancel()
+        playError = nil
         withAnimation(ContinuousMotion.settle) { finding = .looking }
         tell(.finding)
         search = Task {
             guard let config = store.subscription, let copy = await open(candidate, title, config) else {
-                if !Task.isCancelled { found(.missing) }
+                guard !Task.isCancelled else { return }
+                // The copy in hand still plays: only the other one couldn't be opened.
+                if self.copy != nil { playError = L10n.text("Couldn’t open “%@”.", SourceLabel(candidate.site.name).text); found(.ready) }
+                else { found(.missing) }
                 return
             }
             if !Task.isCancelled { self.copy = copy; found(.ready) }
@@ -517,9 +592,13 @@ struct WatchStation {
     func find() {
         guard let title = room?.title, let store else { return }
         search?.cancel()
+        playError = nil
         if title.isLive { return findStation(title) }
-        if var copy, let episode = title.episode(in: copy.line) ?? title.episode(in: copy.video.episodes), wanted == nil || wanted?.name == title.name || wanted?.tmdb == title.tmdb {
-            if !title.isSame(as: title.at(copy.episode, in: copy.video)) { copy.episode = episode; self.copy = copy }
+        if var copy, let episode = matchingEpisode(title, in: copy), wanted == nil || wanted?.name == title.name || wanted?.tmdb == title.tmdb {
+            if (!isHost && episode.flag != copy.episode.flag) || !title.isSame(as: title.at(copy.episode, in: copy.video)) {
+                copy.episode = episode
+                self.copy = copy
+            }
             return found(.ready)
         }
         copy = nil
@@ -613,10 +692,30 @@ struct WatchStation {
         }
     }
 
+    /// Only the viewer's own subscriptions may ask for their drive sign-ins. Xunlei lines
+    /// can play without an account outside CatPawOpen, as in CloudDrive.canAutoPlay.
+    private func choices(_ title: WatchTitle, in video: Video, lent: Bool = false) -> [Episode] {
+        if isHost { return title.episode(in: video.episodes).map { [$0] } ?? [] }
+        var accounts: CloudDriveAccounts?
+        return title.guestEpisodes(in: video.episodes, lent: lent) { drive in
+            if accounts == nil { accounts = (try? CloudDriveAccounts.load()) ?? CloudDriveAccounts() }
+            guard let accounts, let provider = CloudProvider(rawValue: drive.rawValue) else { return false }
+            return provider.isSignedIn(accounts)
+        }
+    }
+
+    private func matchingEpisode(_ title: WatchTitle, in copy: WatchCopy) -> Episode? {
+        if isHost || copy.client.site.isBilibili {
+            return title.episode(in: copy.line) ?? title.episode(in: copy.video.episodes)
+        }
+        let available = choices(title, in: copy.video, lent: copy.isLent)
+        return available.first { $0.flag == copy.episode.flag } ?? available.first
+    }
+
     private func open(_ candidate: SourceTitleMatch.Candidate, _ title: WatchTitle, _ config: Subscription) async -> WatchCopy? {
         let client = CatalogClient(site: candidate.site, origin: config.origin, jarURL: config.spiderURL)
         guard let video = try? await AgentToolKit.withTimeout(20, "Opening the title", { try await client.detail(candidate.video.id) }),
-              let episode = title.episode(in: video.episodes) else { return nil }
+              let episode = choices(title, in: video).first else { return nil }
         return WatchCopy(client: client, video: video, episode: episode)
     }
 
@@ -655,33 +754,64 @@ struct WatchStation {
             return WatchShared(address: address, list: source.url.absoluteString)
         }
         if let copy, !copy.isLent, copy.client.site.isBilibili {
-            return WatchShared(bilibili: copy.video.id, lender: sharesSource ? entry { $0.sites.contains(where: \.isBilibili) } : nil)
+            return WatchShared(bilibili: copy.video.id, lender: entry { $0.sites.contains(where: \.isBilibili) })
         }
         guard let copy, !copy.isLent, !copy.client.site.isBuiltIn, let address = entry({ $0.origin == copy.client.origin }) else { return nil }
         return WatchShared(address: address, site: copy.client.site.sourceKey, video: copy.video.id)
     }
 
-    /// The host's app says where the title is, once it has it and whenever that changes.
-    private func share() {
-        // Which Bilibili video it is is told either way: it lends nothing.
-        guard isHost, let room, hasCopy, !usesLent, sharesSource || copy?.client.site.isBilibili == true else { return }
-        guard let mine = lendable else {
-            // A platform's own room is everyone's already.
-            if !saidUnshareable, room.shared == nil, room.title.room == nil {
-                saidUnshareable = true
-                say(L10n.text("Your source can't be shared here. Friends need the title in their own sources."))
-            }
-            return
-        }
-        guard !mine.isSame(as: room.shared) else { return }
-        connection?.send(.share(mine))
-        if !saidShared, mine.lends { saidShared = true; say(L10n.text("Friends in this room can use your source while you're here.")) }
+    /// Someone has the host's source.
+    var lends: Bool { room?.grants?.isEmpty == false }
+    func lends(to person: WatchPerson) -> Bool { room?.grants?.contains(person.id) == true }
+    /// The host can say yes to someone: the room asks who, and this source can be lent.
+    var canLend: Bool { isHost && room?.canGrant == true && lendable?.lends == true }
+
+    /// Yes to one person, after what it can cost was said.
+    func lend(to person: WatchPerson) {
+        guard canLend, let mine = lendable, self.person(person.id) != nil else { return }
+        agreed = mine.address
+        connection?.send(.grant(person.id, mine))
+        say(L10n.text("%@ can use your source while you're here.", Self.name(person)))
     }
-    func setSharesSource(_ on: Bool) {
-        sharesSource = on
-        UserDefaults.standard.set(on, forKey: Self.sharesKey)
-        if on || copy?.client.site.isBilibili == true { saidShared = false; saidUnshareable = false; share() }
-        else if room?.shared != nil { connection?.send(.share(nil)) }
+    func takeBack(from person: WatchPerson) {
+        guard isHost else { return }
+        connection?.send(.grant(person.id, nil))
+    }
+    func stopLending() {
+        guard isHost, lends else { return }
+        agreed = nil
+        connection?.send(.share(nil))
+        room?.grants = []; room?.shared = nil
+        share()
+    }
+
+    /// The host's app says where the title is, once it has it and whenever that changes: to the people it lends to, and
+    /// to everyone which Bilibili title it is, which lends nothing.
+    private func share() {
+        guard isHost, let room, hasCopy, !usesLent else { return }
+        if lends {
+            if let mine = lendable, mine.lends, mine.address == agreed {
+                if !mine.isSame(as: room.shared) { connection?.send(.share(mine)) }
+                return
+            }
+            say(L10n.text("Your source changed, so it isn't lent any more."))
+            return stopLending()
+        }
+        if title?.isLive != true, let copy, !copy.isLent, copy.client.site.isBilibili, let page = WatchShared(bilibili: copy.video.id, lender: nil), !page.isSame(as: room.shared) {
+            connection?.send(.share(page))
+        }
+    }
+
+    /// The host hears once that someone doesn't have the title, and what can be done.
+    private func sayMissing(_ person: WatchPerson) {
+        guard isHost, person.id != you, room?.canGrant == true, hasCopy, !lends(to: person), !saidMissing.contains(person.id) else { return }
+        if canLend {
+            saidMissing.insert(person.id)
+            say(L10n.text("%@ doesn't have this title. Choose their picture to lend your source.", Self.name(person)))
+        } else if !saidUnshareable, room?.title.room == nil {
+            saidUnshareable = true
+            say(L10n.text("Your source can't be shared here. Friends need the title in their own sources."))
+        }
     }
 
     private func heard(_ shared: WatchShared?, off: Bool) {
@@ -721,6 +851,7 @@ struct WatchStation {
         let title = room.title
         let none: Finding = finding == .noSources ? .noSources : .missing
         search?.cancel(); sources?.stop()
+        playError = nil
         borrowing = true; borrowFailed = false
         found(.looking)
         search = Task {
@@ -732,15 +863,18 @@ struct WatchStation {
                 } else if let site = config.sites.first(where: { $0.sourceKey == shared.site }), !site.isBuiltIn || site.isBilibili && shared.bilibili != nil, let id = shared.video {
                     let client = CatalogClient(site: site, origin: config.origin, jarURL: config.spiderURL).applying(config)
                     let video = try await AgentToolKit.withTimeout(40, "Opening the title") { try await client.detail(id) }
-                    if let episode = title.episode(in: video.episodes), !Task.isCancelled {
+                    guard !Task.isCancelled else { return }
+                    if let episode = choices(title, in: video, lent: isLent).first {
                         copy = WatchCopy(client: client, video: video, episode: episode, isLent: isLent)
                         got = true
+                    } else if title.episode(in: video.episodes) != nil {
+                        playError = L10n.text("No playable lines here. Try your own source or ask the host to switch sources.")
                     }
                 }
             } catch { Diagnostics.shared.failure("watch", "the host's source", error) }
             guard !Task.isCancelled else { return }
             borrowing = false; borrowFailed = !got
-            found(got ? .ready : none)
+            found(got || hasCopy ? .ready : none)
             // They play already, and this viewer asked to be there.
             if got, asked, self.room?.started == true, !inPlayer { watch() }
         }
@@ -801,11 +935,36 @@ struct WatchStation {
     }
 
     private func resolve() async throws -> Channel {
-        guard let store, let copy else { throw CancellationError() }
+        guard let store, let copy, let room else { throw CancellationError() }
         let client = copy.isLent ? copy.client : store.subscription.map { copy.client.applying($0) } ?? copy.client
-        let resolved = try await AgentToolKit.withTimeout(40, "Opening the title") { try await client.playback(copy.episode) }
-        let position = (room?.play.position(at: now) ?? 0) + ahead
-        return store.catalogChannel(resolved, video: copy.video, episode: copy.episode, client: client, resumePosition: position > 3 ? position : nil)
+        let candidates: [Episode]
+        if isHost || client.site.isBilibili {
+            candidates = [copy.episode]
+        } else {
+            let available = choices(room.title, in: copy.video, lent: copy.isLent)
+            candidates = available.filter { $0.flag == copy.episode.flag } + available.filter { $0.flag != copy.episode.flag }
+        }
+        // A plugin can report a missing or expired login only at playback. Share the original
+        // timeout across attempts and commit the successful line only if it still belongs here.
+        let (episode, resolved): (Episode, Channel) = try await AgentToolKit.withTimeout(40, "Opening the title") {
+            var failure: Error = TVError.unsupported(L10n.text("No playable sources were found for this video."))
+            for episode in candidates.prefix(PlaybackLineFallback.limit + 1) {
+                try Task.checkCancellation()
+                do { return (episode, try await client.playback(episode)) }
+                catch {
+                    if error is CancellationError { throw error }
+                    failure = error
+                }
+            }
+            throw failure
+        }
+        try Task.checkCancellation()
+        guard self.room?.code == room.code, self.room?.title == room.title,
+              self.copy?.client.site.key == copy.client.site.key, self.copy?.video.id == copy.video.id,
+              self.copy?.episode == copy.episode else { throw CancellationError() }
+        self.copy?.episode = episode
+        let position = (self.room?.play.position(at: now) ?? 0) + ahead
+        return store.catalogChannel(resolved, video: copy.video, episode: episode, client: client, resumePosition: position > 3 ? position : nil)
     }
 
     private func openPlayer(_ ready: Task<Channel, any Error>? = nil) async {
@@ -837,8 +996,11 @@ struct WatchStation {
 
     /// The player's channel changed (`Store.playing`): another episode, another channel, or it closed.
     func playingChanged(_ channel: Channel?) {
+        resetTracks(clearHints: false)
         guard room != nil else { inPlayer = false; return }
-        if let channel, isRooms(channel) || (inPlayer && continues(channel)) {
+        // Before the room starts, its title on a watch page is only that page's video: leaving the page isn't leaving the
+        // room's player, which opened the lobby over a page still closing (#11094).
+        if let channel, (inPlayer || room?.started == true) && isRooms(channel) || (inPlayer && continues(channel)) {
             inPlayer = true
             playing(channel)
         } else if inPlayer {
@@ -869,6 +1031,12 @@ struct WatchStation {
     /// The room and this player belong together: faces, words and the shared clock.
     func covers(_ channel: Channel) -> Bool { room?.started == true && isRooms(channel) }
 
+    /// A speed picked in the player's menus while the room plays (#11034): a room keeps everyone at one speed and its
+    /// tick puts the pick back half a second later, so say why instead of letting it slip away without a word.
+    func speedKept() {
+        flash(L10n.text(controls ? "A Watch Together room plays at one speed for everyone" : "The host controls playback"))
+    }
+
     private func playing(_ channel: Channel) {
         guard let room else { return }
         let title: WatchTitle
@@ -882,6 +1050,8 @@ struct WatchStation {
                 copy = WatchCopy(client: catalog.client, video: catalog.video, episode: episode)
             }
             guard var copy, let episode = channel.historyContext?.episode(in: copy.video.episodes) else { return }
+            // A guest's fallback can label the same episode differently. It is not a room change.
+            if !isHost, episode == copy.episode, room.title.episode(in: copy.line) == episode { return }
             copy.episode = episode
             self.copy = copy
             title = room.title.at(episode, in: copy.video)
@@ -889,7 +1059,9 @@ struct WatchStation {
         guard !title.isSame(as: room.title) else { return }
         sync.reset(); ended = false
         if controls {
+            resetTracks()
             self.room?.title = title
+            restoreAhead(for: title)
             self.room?.play = WatchPlay(playing: true, position: 0, at: now, by: you)
             connection?.send(.title(title))
         } else {
@@ -912,7 +1084,7 @@ struct WatchStation {
             if inPlayer { let search = search; Task { await search?.value; if inPlayer, let station, title.isChannel(station.channel), store.playing?.id != station.channel.id { store.watch(station.channel, in: station.lineup, guide: station.guide, source: station.source, lent: station.isLent) } } }
             return
         }
-        if var copy, let playing = store.playing, isRooms(playing), let episode = title.episode(in: copy.line) ?? title.episode(in: copy.video.episodes) {
+        if var copy, let playing = store.playing, isRooms(playing), let episode = matchingEpisode(title, in: copy) {
             guard playing.historyContext?.episode(in: copy.video.episodes)?.id != episode.id else { return found(.ready) }
             copy.episode = episode
             self.copy = copy
@@ -934,6 +1106,9 @@ struct WatchStation {
             if let bufferingSince { if Date().timeIntervalSince(bufferingSince) > 1.5 { tell(.buffering) } } else { tell(session.paused ? .paused : .watching) }
             return
         }
+        if session.showsPicture, session.error == nil, !session.loading, !reconnecting {
+            syncTracks(session, room)
+        }
         let position = session.currentSeconds, duration = session.duration
         let showing = session.showsPicture && session.error == nil && !session.loading
         let player = WatchSync.Player(position: position, duration: duration, paused: session.paused, buffering: session.buffering, showing: showing, active: active)
@@ -953,7 +1128,7 @@ struct WatchStation {
             }
         }
         // Everyone watches at one speed, whatever this title was last watched at.
-        if session.chosenSpeed != 1 || session.roomSpeed != nil { session.followRoom(at: session.roomSpeed ?? 1) }
+        session.followRoom(at: session.roomSpeed ?? 1)
         if !showing || session.buffering { bufferingSince = bufferingSince ?? Date() } else { bufferingSince = nil }
         // A moment's wait is not news.
         if let bufferingSince { if Date().timeIntervalSince(bufferingSince) > 1.5 { tell(.buffering) } }
@@ -987,9 +1162,13 @@ struct WatchStation {
     }
 
     #if DEBUG
+    @ObservationIgnored private var launchedForQA = false
     /// `-qaWatchOpen "<name>|<movie or tv or live>|<backdrop>"` opens a room for that title (live: a platform's room in place of the backdrop); `-qaWatchJoin <code>` joins one;
     /// `-qaWatchStart <seconds>` presses Play that long after the copy is found. With `-qaWatchRooms` and `-qaWatchName`.
     func launchForQA(_ store: Store) async {
+        // The page behind the lobby appears again when it closes, and its task runs again with it.
+        guard !launchedForQA else { return }
+        launchedForQA = true
         let flags = UserDefaults.standard
         if let code = flags.string(forKey: "qaWatchJoin") { join(code, store: store) }
         else if let text = flags.string(forKey: "qaWatchOpen") {
@@ -1034,5 +1213,97 @@ extension WatchTitle {
         self.init(name: details?.name ?? (parsed.core.isEmpty ? video.name : parsed.core), year: details?.year ?? video.year.flatMap { Int($0.prefix(4)) }, tmdb: details?.id,
                   kind: details.map { $0.mediaType == .tv ? "tv" : "movie" }, original: details?.originalName, poster: details?.poster, backdrop: details?.backdrop,
                   season: series ? parsed.season ?? 1 : nil)
+    }
+}
+
+extension WatchTogether {
+    private func resetTracks(leaving: Bool = false, clearHints: Bool = true) {
+        audioOverride.restore()
+        subtitleOverride.restore()
+        publishedTracks = nil
+        if clearHints { room?.tracks = nil }
+        if leaving { followsAudio = false; followsSubtitles = false }
+    }
+
+    private func syncTracks(_ session: PlaybackSession, _ room: WatchRoom) {
+        guard isHost || followsSubtitles || followsAudio else { return }
+        let audio = RoomTrackList(session, audio: true)
+        let subtitles = RoomTrackList(session, audio: false)
+        if isHost {
+            let hints = WatchTracks(audio: audio?.hint, subtitles: subtitles?.hint)
+            guard hints != publishedTracks else { return }
+            publishedTracks = hints
+            connection?.send(.tracks(room.title, hints))
+        } else {
+            if followsAudio { audioOverride.apply(room.tracks?.audio, to: audio) }
+            if followsSubtitles { subtitleOverride.apply(room.tracks?.subtitles, to: subtitles) }
+        }
+    }
+}
+
+/// Only use the engine's transient selection API. The player's manual commands also save preferences.
+@MainActor private struct RoomTrackList {
+    let owner: ObjectIdentifier
+    let options: [TrackLabel.Option]
+    let selected: Int?
+    let audio: Bool
+    let pick: (Int?) -> Void
+
+    var hint: String? {
+        guard let selected else { return audio ? nil : "off" }
+        return WatchTracks.hint(options[selected])
+    }
+
+    init?(_ session: PlaybackSession, audio: Bool) {
+        self.audio = audio
+        if !audio && session.externalSubtitles.selected != nil { return nil }
+        if let mpv = session.mpv {
+            let tracks = audio ? mpv.audioTracks : mpv.subtitleTracks
+            guard !tracks.isEmpty else { return nil }
+            owner = ObjectIdentifier(mpv)
+            options = tracks.map(\.label)
+            selected = tracks.firstIndex(where: \.selected)
+            if let selected, tracks[selected].external { return nil }
+            pick = { [weak mpv] index in
+                guard let mpv else { return }
+                let current = audio ? mpv.audioTracks : mpv.subtitleTracks
+                guard current.map(\.id) == tracks.map(\.id), current.map(\.label) == tracks.map(\.label) else { return }
+                let id = index.map { tracks[$0].id }
+                if audio {
+                    if let id { mpv.selectAudio(id) }
+                } else { mpv.selectSubtitle(id) }
+            }
+        } else {
+            let media = session.mediaTracks
+            guard let group = audio ? media.audio : media.legible, !group.options.isEmpty else { return nil }
+            owner = ObjectIdentifier(group.group)
+            options = group.descriptions
+            selected = media.selected(in: group).flatMap { group.options.firstIndex(of: $0) }
+            pick = { [weak media] index in
+                guard let media, (audio ? media.audio : media.legible)?.group === group.group else { return }
+                media.select(index.map { group.options[$0] }, in: group)
+            }
+        }
+        if audio && selected == nil { return nil }
+    }
+}
+
+@MainActor private final class RoomTrackOverride {
+    private var original: RoomTrackList?
+
+    func restore() {
+        if let original { original.pick(original.selected) }
+        original = nil
+    }
+
+    func apply(_ hint: String?, to local: RoomTrackList?) {
+        guard let local else { original = nil; return }
+        if original?.owner != local.owner || original?.options != local.options { original = nil }
+        guard let hint else { restore(); return }
+        let index = WatchTracks.match(hint, in: local.options)
+        guard index != nil || (!local.audio && hint == "off") else { restore(); return }
+        guard local.selected != index else { return }
+        if original == nil { original = local }
+        local.pick(index)
     }
 }

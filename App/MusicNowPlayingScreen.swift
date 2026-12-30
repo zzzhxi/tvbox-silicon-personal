@@ -236,17 +236,15 @@ struct MusicNowPlayingScreen: View {
     private var lyricsTop: CGFloat { lyricsInsets.top + panelTop + lyricsHeader }
     private var lyricsBottom: CGFloat { lyricsInsets.bottom + 6 + lyricsControls }
 
-    /// Full-height lyrics fade out behind the title and controls while those show.
+    /// Full-height lyrics fade out behind the title, which always stays (#10962), and behind the controls while those show.
     private var lyricsMask: some View {
-        ZStack {
-            VStack(spacing: 0) {
-                LinearGradient(stops: [.init(color: .clear, location: 0.8), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: lyricsTop)
-                Color.black
-                LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .clear, location: 0.12)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: lyricsBottom)
-            }
-            Color.black.opacity(lyricsAlone ? 1 : 0)
+        VStack(spacing: 0) {
+            LinearGradient(stops: [.init(color: .clear, location: 0.8), .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom)
+                .frame(height: lyricsTop)
+            Color.black
+            LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .clear, location: 0.12)], startPoint: .top, endPoint: .bottom)
+                .overlay { Color.black.opacity(lyricsAlone ? 1 : 0) }
+                .frame(height: lyricsBottom)
         }
     }
 
@@ -453,6 +451,17 @@ struct MusicNowPlayingScreen: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if let track = music.track {
                 FavoriteHeartButton(item: .music(track), name: track.title, iconSize: compact ? 22 : 24)
+            }
+            if let video, let track = music.track {
+                Button { store.playMusicVideo(video, for: track) } label: {
+                    MenuIcon.toolbarImage("music.note.tv")
+                        .frame(width: 40, height: 40).background(.white.opacity(0.16), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.white)
+                .help(L10n.text("Play Music Video"))
+                .accessibilityLabel(L10n.text("Play Music Video"))
+                .accessibilityIdentifier("music.nowPlaying.mv")
             }
             moreMenu(music) {
                 Image(systemName: "ellipsis").font(.system(size: compact ? 20 : 22, weight: .bold))

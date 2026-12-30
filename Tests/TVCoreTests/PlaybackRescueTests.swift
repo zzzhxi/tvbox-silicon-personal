@@ -57,6 +57,17 @@ struct PlaybackRescueTests {
         #expect(PlaybackRescue.sniff(Data([0x47] + [UInt8](repeating: 0x11, count: 600))) == .file)
     }
 
+    @Test func rejectsPlainTextErrorAnswers() {
+        // A 200 answer with printable text or JSON is an error message, not a file to relay and repackage.
+        #expect(PlaybackRescue.sniff(Data("Invalid share link".utf8), contentType: "text/plain") == .page)
+        #expect(PlaybackRescue.sniff(Data("分享已失效".utf8), contentType: "text/plain; charset=utf-8") == .page)
+        #expect(PlaybackRescue.sniff(Data("{\"code\":403}".utf8), contentType: "application/json") == .page)
+        // A playlist or manifest mislabelled as text still plays; binary media mislabelled as text stays a file.
+        #expect(PlaybackRescue.sniff(Data("#EXTM3U\n#EXT-X-VERSION:3\n".utf8), contentType: "text/plain") == .playlist)
+        #expect(PlaybackRescue.sniff(Data("<MPD type=\"static\"><Period>".utf8), contentType: "text/plain") == .dashManifest)
+        #expect(PlaybackRescue.sniff(Data([0, 0, 0, 0x20]) + Data("ftypisom".utf8) + Data(count: 32), contentType: "text/plain") == .file)
+    }
+
     // MARK: Playlists through the relay
 
     @Test func sendsEveryAddressOfAMasterBackThroughTheRelay() {
@@ -195,6 +206,41 @@ struct PlaybackRescueTests {
     @Test func refusesWhatIsNotATransportStream() {
         var cutter = TSCutter()
         #expect(throws: TSLive.NotTS.self) { _ = try cutter.feed(Data(repeating: 0x3C, count: TSCutter.searchLimit + 1000)) }
+    }
+
+    // MARK: The slow-connection line (#10912)
+
+    /// The rate the wait compares against: the lowest of the recent samples, so one low sample from a stream
+    /// still opening lets go instead of holding "needs" under what arrives for the whole play.
+    @Test func requiredRateLetsGoOfOneLowSample() {
+        var rate = RequiredRate()
+        // The report: 14 KB/s sampled once while opening, then the real rate, 65 KB/s arriving.
+        #expect(rate.update(14_000) == 14_000)
+        for _ in 0..<9 { #expect(rate.update(400_000) == 14_000) }
+        // The low sample has aged out of the window: what arrives (65 KB/s) is now under what is needed.
+        #expect(rate.update(400_000) == 400_000)
+        #expect(65_000 < rate.update(420_000)!)
+        // Mid-segment samples run high; the settled boundary sample is the answer while it is recent.
+        #expect(rate.update(900_000) == 400_000)
+        // No sample this second, and samples that are not rates, leave the recent ones standing.
+        #expect(rate.update(nil) == 400_000)
+        #expect(rate.update(0) == 400_000)
+        #expect(rate.update(.infinity) == 400_000)
+        rate.reset()
+        #expect(rate.update(nil) == nil)
+    }
+
+    /// A host worth naming on the wait screen (#10912): a bare hex identifier is not, a server's name is.
+    @Test func playbackServerNamesOnlyRecognisableHosts() {
+        #expect(!PlaybackServer.isDisplayable("5d39f042748542028584c000e640c8ff"))
+        #expect(!PlaybackServer.isDisplayable(nil))
+        #expect(!PlaybackServer.isDisplayable(""))
+        #expect(!PlaybackServer.isDisplayable("127.0.0.1"))
+        #expect(!PlaybackServer.isDisplayable("localhost"))
+        #expect(PlaybackServer.isDisplayable("cdn.example.com"))
+        #expect(PlaybackServer.isDisplayable("5d39f042.example.com"))
+        #expect(PlaybackServer.isDisplayable("192.168.1.10"))
+        #expect(PlaybackServer.isDisplayable("nas"))
     }
 
     // MARK: Headers behind the ad-cutting loader

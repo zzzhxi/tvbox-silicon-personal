@@ -135,6 +135,9 @@ struct RootView: View {
     @AppStorage(TabLongPressActions.key) private var storedTabActions = ""
     /// iPad: the viewer last left the tabs as the top bar, not the sidebar, so launch that way (#4117).
     @AppStorage(PhoneTabs.ipadTopBarKey) private var startsInTopBar = false
+    /// iPad: remember the last placement or always start in the sidebar or top tab bar (#10919).
+    @AppStorage(IPadSidebarPlacement.key) private var sidebarPlacementRaw = IPadSidebarPlacement.standard.rawValue
+    @State private var appliedLaunchPlacement = false
     /// iPad: what the viewer changed in the top bar with iPadOS's own customization (`IPadTopBar`, #4116).
     @AppStorage(IPadTopBar.storageKey) private var storedTopBar = ""
     /// The window's width, for how many tabs the iPad's top bar has room for.
@@ -338,10 +341,21 @@ struct RootView: View {
             detailPath = sectionPaths.restore(paths, showing: store.section)
         }
         #endif
-        .onChange(of: store.section) { _, section in
+        .onChange(of: store.section) { previous, section in
             // Leaving Global Search for another tab ends the search instead of pausing it to carry on later (#10614):
-            // what came in stays, and Continue search asks the rest if the viewer wants it.
-            if section != .search { store.searchModel.leave() }
+            // what came in stays, and Continue search asks the rest if the viewer wants it. But a search with no tab
+            // of its own is hosted as it opens: in More (`openInMore` makes the section `.more`), or over the page
+            // it came from (`opensOverPage`). That bounce is the search arriving, not the viewer leaving it, and
+            // ending it there left the page it had just opened on "Search paused" with no results and only
+            // Continue search to start it again — `leave()` clears `suspended`, so the page's own
+            // `resumeSuspended` on appearing did nothing. Leaving the tab that hosts it still ends it below.
+            #if os(macOS)
+            // The Mac shows the section itself; there is no hosting bounce to spare.
+            let hosting = false
+            #else
+            let hosting = previous == .search && (section == .more && moreSection == .search || opensOverPage(.search))
+            #endif
+            if section != .search && !hosting { store.searchModel.leave() }
         }
         // The holiday ended, or Holiday Page moved it out of the tabs, while its tab was open.
         .onChange(of: Festivals.shared.tab) { _, tab in
@@ -547,7 +561,7 @@ struct RootView: View {
     /// sidebar goes to the launch page and never leaves; the TV button still does.
     /// `onExitCommand` on the tab view hears Back only while the sidebar has focus: pages, pushed pages, sheets and the
     /// player handle their own, and Back from a page still moves to the sidebar (#404). An empty handler would keep the
-    /// press too, so on Watch Now there is none (`nil`) and Back leaves as usual. The modifier stays in place rather than
+    /// press too, so at the root of Watch Now there is none (`nil`) and Back leaves as usual. The modifier stays in place rather than
     /// in an `if`: swapping views would rebuild the tab view and every section's state with it when moving to or from
     /// Watch Now. tvOS 17 and 18 have UIKit's tab bar along the top instead, and Back with focus on it never reaches
     /// `onExitCommand`: it left the app from any section, even right after choosing one there (tg 37641). `TopTabBarBack`
@@ -563,28 +577,23 @@ struct RootView: View {
     }
     #if os(tvOS)
     @StoredSetting(TVBack.staysInAppKey) private var backStaysInApp = false
-    /// What Back on the sidebar does; nil lets it leave the app. Over a page pushed on the section's stack, Back first
-    /// returns to the page under it: going to Watch Now instead left no way back to the section's own first page, since
-    /// choosing the section again shows the pushed page again (Discover's title page, 1.8.47). The stack is read when
-    /// Back comes, not here, so a push or pop doesn't redraw the root.
+    /// Only the exit decision needs to observe the path. Even on Watch Now, focus can move to the
+    /// sidebar while a detail is still up. With no handler there, Back leaves instead of popping it.
     private var sidebarBack: (() -> Void)? { tvMore.isEmpty ? tabsBack : nil }
     /// `sidebarBack` with More in the tab bar too, for `TopTabBarBack`.
     private var tabsBack: (() -> Void)? {
         let paths = sectionPaths
-        if backStaysInApp {
-            let launch = store.openingSection
-            return {
-                let stack = paths.path(for: store.section)
-                if !stack.path.isEmpty { stack.path.removeLast() } else if store.section != launch { store.section = launch }
-            }
-        }
-        // Watch Now, or where the app opens once Watch Now is switched off in Settings › Sidebar.
         let home = sections.contains(.home) ? AppSection.home : store.openingSection
-        // A section in the top bar's More shows as More: with Watch Now moved in there, Back could never leave.
-        guard !tvMore.contains(home) else { return nil }
-        return store.section == home ? nil : {
+        let destination = backStaysInApp ? store.openingSection : home
+        // A home section inside More has no tab of its own. Keep the classic bar's exit at the
+        // root, but let Back unwind More's stack (including Settings) before handing it to tvOS.
+        let canExit = !backStaysInApp && (store.section == home || tvMore.contains(home))
+        if canExit && paths.path(for: store.section).path.isEmpty { return nil }
+        return {
+            // Read again at the press, since a previous Back may already have removed a page.
             let stack = paths.path(for: store.section)
-            if !stack.path.isEmpty { stack.path.removeLast() } else { store.section = home }
+            if !stack.path.isEmpty { stack.path.removeLast() }
+            else if !canExit && store.section != destination { store.section = destination }
         }
     }
     #endif
@@ -614,6 +623,15 @@ struct RootView: View {
         ForEach(tabs) { item in
             Tab(value: item) { tabPage(item).id(item).tint(Brand.accent) } label: { tabLabel(item) }
         }
+    }
+    #endif
+
+    #if os(iOS)
+    private var ipadPlacement: IPadSidebarPlacement {
+        IPadSidebarPlacement(rawValue: sidebarPlacementRaw) ?? .standard
+    }
+    private var effectiveStartsInTopBar: Bool {
+        ipadPlacement.startsInTopBar(remembered: startsInTopBar)
     }
     #endif
 
@@ -657,12 +675,25 @@ struct RootView: View {
             .id(UIDevice.current.userInterfaceIdiom == .phone ? tabs : [])
             .tabViewCustomization(topBarCustomization)
             .modifier(TabBarTint())
-            // iPadOS opened with the sidebar every time, whichever the viewer had switched to (#4117). SwiftUI can't read
-            // the choice, the tab bar controller under it can: record it whenever the app leaves the foreground and
-            // open the same way next time. Phones ignore the placement and have no sidebar to record.
-            .defaultAdaptableTabBarPlacement(startsInTopBar ? .tabBar : .automatic)
+            // iPadOS opened with the sidebar every time, whichever the viewer had switched to (#4117, #10919). Record
+            // the choice when leaving the foreground or terminating, apply it to UITabBarController on launch as well
+            // as through defaultAdaptableTabBarPlacement, and honor an explicit Settings › Appearance override.
+            .defaultAdaptableTabBarPlacement(effectiveStartsInTopBar ? .tabBar : (ipadPlacement == .sidebar ? .sidebar : .automatic))
+            .onAppear {
+                guard !appliedLaunchPlacement else { return }
+                appliedLaunchPlacement = true
+                let topBar = effectiveStartsInTopBar
+                guard ipadPlacement != .remember || topBar else { return }
+                DispatchQueue.main.async { AdaptableTabPlacement.apply(topBar: topBar) }
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active, let topBar = AdaptableTabPlacement.showsTopBar() { startsInTopBar = topBar }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in
+                if let topBar = AdaptableTabPlacement.showsTopBar() { startsInTopBar = topBar }
+            }
+            .onChange(of: sidebarPlacementRaw) { _, _ in
+                AdaptableTabPlacement.apply(topBar: effectiveStartsInTopBar)
             }
             #endif
         } else {
@@ -963,7 +994,12 @@ struct SectionPage: View {
     @ViewBuilder private var page: some View {
         switch section {
         case .home: HomeView()
-        case .discover: DiscoverView()
+        case .discover:
+            #if os(iOS)
+            LayoutPage(page: .explore) { DiscoverView() }
+            #else
+            DiscoverView()
+            #endif
         case .search: GlobalSearchView()
         case .live: LiveView()
         case .music: MusicView()
@@ -1022,6 +1058,30 @@ private struct TVMoreView: View {
         .frame(maxWidth: .infinity)
         .background { Backdrop() }
         .navigationTitle(AppSection.more.title)
+    }
+}
+
+/// A pushed page with no focusable content cannot receive Back. Supply a focus target only
+/// when the focus engine found nothing after the push, so normal pages keep their focus order.
+private struct TVEmptyPageBack: ViewModifier {
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var pageFocused: Bool
+    @State private var needed = false
+    @State private var receivedFocus = false
+
+    func body(content: Content) -> some View {
+        // A line along the top, not the whole page: content that arrives later is then below it and takes focus as usual.
+        content.focused($pageFocused).background(alignment: .top) {
+            if needed {
+                Color.clear.frame(height: 1).loadingFocus(takeFocus: true) { dismiss() }
+            }
+        }.task {
+            do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
+            // UIKit can still report the button on the previous page as focused. Check the
+            // destination itself, and leave a viewer who already moved to the sidebar alone.
+            needed = !receivedFocus && !pageFocused
+        }
+        .onChange(of: pageFocused) { if pageFocused { receivedFocus = true; needed = false } }
     }
 }
 
@@ -1882,7 +1942,8 @@ private struct MacRouteDestinations: ViewModifier {
         }
         #else
         content.onAppear { ScreenTrail.root() }.navigationDestination(for: Route.self) { route in
-            route.build().environment(\.openRoute, openRoute).environment(\.routePage, route.id).onAppear { ScreenTrail.page(route.name) }
+            route.build().environment(\.openRoute, openRoute).environment(\.routePage, route.id)
+                .modifier(TVEmptyPageBack()).onAppear { ScreenTrail.page(route.name) }
         }
         #endif
     }
@@ -2083,6 +2144,19 @@ enum IPadTopBar {
             }
         }
         return nil
+    }
+
+    /// Explicitly sets the iPad tab bar controller's sidebar visibility (#10919).
+    static func apply(topBar: Bool) {
+        guard #available(iOS 18, *), UIDevice.current.userInterfaceIdiom == .pad else { return }
+        sidebarSteppedAside = false
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for window in scene.windows {
+                guard let tabs = tabBarController(in: window.rootViewController),
+                      tabs.traitCollection.horizontalSizeClass == .regular, tabs.mode != .tabBar else { continue }
+                tabs.sidebar.isHidden = topBar
+            }
+        }
     }
 
     private static func tabBarController(in controller: UIViewController?) -> UITabBarController? {

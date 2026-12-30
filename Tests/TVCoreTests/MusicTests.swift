@@ -175,6 +175,44 @@ private func resolver(_ providers: [any MusicStreamProvider], health: MusicHealt
     #expect(details["108914"]?.artwork?.absoluteString == "https://p1.music.126.net/a.jpg?param=300y300")
 }
 
+/// #11140: an audiobook of 3,575 chapters stopped at 500, and an entry the app can't read must not repeat a song.
+@Test func qqAlbumIsReadToItsEnd() async throws {
+    let transport = FakeTransport { request in
+        let body = try JSONDecoder().decode(JSONValue.self, from: request.httpBody ?? Data())
+        let param = body[path: "req", "param"], begin = param?["begin"]?.int ?? 0, count = param?["num"]?.int ?? 0
+        let songs = (begin..<max(begin, min(begin + count, 3575))).map { $0 == 7 ? #"{"songInfo":{"mid":""}}"# : #"{"songInfo":{"mid":"m\#($0)","title":"第\#($0)章"}}"# }
+        return MusicHTTPResponse(status: 200, body: Data(#"{"req":{"code":0,"data":{"totalNum":3575,"songList":[\#(songs.joined(separator: ","))]}}}"#.utf8))
+    }
+    let tracks = try await QQMusicCatalog(transport: transport).tracks(of: MusicCollection(kind: .album, platform: .qq, collectionID: "a", title: "北派盗墓笔记"))
+    #expect(tracks.count == 3574 && Set(tracks.map(\.id)).count == 3574 && tracks.last?.title == "第3574章")
+}
+
+@Test func qqSearchRetriesOnceAfterCode2001() async throws {
+    // QQ answers 2001 now and then even to the mobile method; one more ask gets through.
+    let refused = Data(#"{"code":0,"req":{"code":2001}}"#.utf8)
+    let answered = Data(#"{"code":0,"req":{"code":0,"data":{"body":{"item_song":[{"mid":"m1","title":"美丽的神话","singer":[{"name":"成龙"}],"album":{"mid":"","name":"神话"},"interval":290}]}}}}"#.utf8)
+    final class Calls: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = 0
+        var count: Int { lock.withLock { value } }
+        func next() -> Int { lock.withLock { value += 1; return value } }
+    }
+    let calls = Calls()
+    let once = FakeTransport { _ in
+        MusicHTTPResponse(status: 200, body: calls.next() == 1 ? refused : answered)
+    }
+    let tracks = try await QQMusicCatalog(transport: once).search("美丽的神话", page: 1)
+    #expect(tracks.map(\.title) == ["美丽的神话"] && calls.count == 2)
+    // Refused twice is a failure, not a loop.
+    let twice = FakeTransport { _ in MusicHTTPResponse(status: 200, body: refused) }
+    await #expect(throws: MusicProviderError.self) { try await QQMusicCatalog(transport: twice).search("美丽的神话", page: 1) }
+    #expect(twice.requests.count == 2)
+    // A timeout has spent the whole budget and is not retried.
+    let slow = FakeTransport { _ in throw URLError(.timedOut) }
+    await #expect(throws: (any Error).self) { try await QQMusicCatalog(transport: slow).search("美丽的神话", page: 1) }
+    #expect(slow.requests.count == 1)
+}
+
 @Test func aChannelScriptsAnswerBecomesAStreamOrANamedFailure() throws {
     func json(_ text: String) throws -> [String: JSONValue] { try JSONDecoder().decode([String: JSONValue].self, from: Data(text.utf8)) }
     let ok = try CloudMusicProvider.stream(json(#"{"url":"http://ws.stream.example.com/F000.flac?vkey=x","claimed":"931kbps","upstream":"a:b","header":{"Referer":"https://r.example/"}}"#))
@@ -335,6 +373,37 @@ private func resolver(_ providers: [any MusicStreamProvider], health: MusicHealt
     await #expect(throws: MusicProviderError.noResource) { try await nothing.select(track, preference: .losslessPreferred) }
 }
 
+/// #9543: the by-name rescue searches the other music extensions too, never the song's own.
+@Test func aPlaylistSongItsExtensionCantPlayIsLookedUpInOtherExtensions() async throws {
+    let own = MusicExtensionReference.encode(extensionID: "a", ext: "{}")
+    let other = MusicExtensionReference.encode(extensionID: "b", ext: "{}")
+    let track = MusicTrack(platform: .ext, songID: own, title: "倒强", artists: ["五月天"])
+    let extensions = FakeProvider(id: .extension, platforms: [.ext]) { id in
+        guard id == other else { throw MusicProviderError.noResource }
+        return stream("/flac/16/44100/271")
+    }
+    let catalog = FakeCatalog(platform: .ext) { _ in
+        [MusicTrack(platform: .ext, songID: own, title: "倒强", artists: ["五月天"]),
+         MusicTrack(platform: .ext, songID: other, title: "倒强", artists: ["五月天"], duration: 271)]
+    }
+    let resolver = MusicResolver(routes: .test, providers: [extensions],
+                                 prober: MusicProber(transport: audioTransport(), inspector: nil),
+                                 health: MusicHealth(file: nil),
+                                 companions: MusicCompanionFinder(catalogs: [catalog]))
+    let selection = try await resolver.select(track, preference: .losslessPreferred)
+    #expect(selection.candidate.provider == .extension && selection.track.ids[.ext] == other)
+    // Strict when the song has a length: an extension copy of another length is not joined.
+    let timed = MusicTrack(platform: .spider, songID: "s", title: "倒强", artists: ["五月天"], duration: 271)
+    let wrong = MusicCompanionFinder(catalogs: [FakeCatalog(platform: .ext) { _ in
+        [MusicTrack(platform: .ext, songID: other, title: "倒强", artists: ["五月天"], duration: 200)]
+    }])
+    #expect(await wrong.find(timed) == nil)
+    let right = MusicCompanionFinder(catalogs: [FakeCatalog(platform: .ext) { _ in
+        [MusicTrack(platform: .ext, songID: other, title: "倒强", artists: ["五月天"], duration: 271.5)]
+    }])
+    #expect(await right.find(timed)?.ids[.ext] == other)
+}
+
 /// A script can still be waiting on its own callback when the resolver times it out (#7953).
 @Test func musicTimeoutDoesNotWaitForAnUncooperativeSource() async {
     let reply = Task { try await Task.sleep(for: .seconds(4)) }
@@ -462,6 +531,16 @@ private final class Counter: @unchecked Sendable {
     #expect(await health.coolingUntil(MusicHealth.key("vkeys", .qq, .resolve), now: now) == nil)
     let response = MusicHTTPResponse(status: 429, headers: ["retry-after": "120"], body: Data())
     #expect(response.retryAfter(now: now) == now.addingTimeInterval(120))
+}
+
+/// Each LX source has a service of its own: one that used up its requests leaves the others free (#10753).
+@Test func oneLXSourcesRequestsLeaveTheOthersFree() async throws {
+    let health = MusicHealth(file: nil), now = Date()
+    let busy = MusicProviderID.lxSource("a").rawValue, idle = MusicProviderID.lxSource("b").rawValue
+    for _ in 0..<MusicHealth.lxSourceBudget { try await health.admit(busy, now: now) }
+    #expect(await health.remaining(busy, now: now) == 0)
+    await #expect(throws: MusicProviderError.self) { try await health.admit(busy, now: now) }
+    try await health.admit(idle, now: now)
 }
 
 // MARK: - Search

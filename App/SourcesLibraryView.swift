@@ -116,16 +116,19 @@ enum SubscriptionStatusFilter: String, CaseIterable, Identifiable {
 }
 
 #if !os(tvOS)
-/// A subscription card dragged onto another takes its place in the list.
+/// A subscription card dragged onto another takes its place in the list, or onto a group card files its sources there (#11123).
 private struct SubscriptionReordering: ViewModifier {
     let address: String
-    let on: Bool
+    let canDrag: Bool
+    let canReorder: Bool
     @Binding var target: String?
     let move: (String) -> Void
     func body(content: Content) -> some View {
-        if on {
-            content
-                .draggable(SubscriptionDragPayload(address: address))
+        let draggable = Group {
+            if canDrag { content.draggable(SubscriptionDragPayload(address: address)) } else { content }
+        }
+        if canReorder {
+            draggable
                 .dropDestination(for: SubscriptionDragPayload.self) { items, _ in
                     target = nil
                     guard items.count == 1, let dragged = items.first?.address, dragged != address else { return false }
@@ -136,6 +139,32 @@ private struct SubscriptionReordering: ViewModifier {
                 }
                 .overlay {
                     if target == address {
+                        RoundedRectangle(cornerRadius: 14).strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false)
+                    }
+                }
+        } else {
+            draggable
+        }
+    }
+}
+
+/// Drops a dragged subscription onto a user-created group card to move all of its browsable sources in (#11123).
+private struct FolderDropTarget: ViewModifier {
+    let folderID: String?
+    @Binding var target: String?
+    let accept: (String) -> Bool
+    func body(content: Content) -> some View {
+        if let folderID {
+            content
+                .dropDestination(for: SubscriptionDragPayload.self) { items, _ in
+                    target = nil
+                    guard items.count == 1, let dragged = items.first?.address else { return false }
+                    return accept(dragged)
+                } isTargeted: { targeted in
+                    if targeted { target = folderID } else if target == folderID { target = nil }
+                }
+                .overlay {
+                    if target == folderID {
                         RoundedRectangle(cornerRadius: 14).strokeBorder(Color.accentColor, lineWidth: 2).allowsHitTesting(false)
                     }
                 }
@@ -164,6 +193,7 @@ struct SourcesLibraryView: View {
     /// The chip picked this visit. Not saved: the tab always opens on everything.
     @State private var filterKey = LibraryFilter.all.rawValue
     @State private var subscriptionDropTarget: String?
+    @State private var folderDropTarget: String?
     #if !os(tvOS)
     /// A switch's size, measured once on the page: the room each subscription card keeps for its own.
     @State private var switchSize = SubscriptionSwitchSizeKey.defaultValue
@@ -183,6 +213,9 @@ struct SourcesLibraryView: View {
     /// The server being added (a blank one) or edited.
     @State private var editingServer: AListServer?
     @State private var removingServer: AListServer?
+    /// Why a sign-out or a server removal in Cloud Drives failed, shown at the top of that section:
+    /// these used to swallow the error and close as if they had worked.
+    @State private var driveActionError: String?
     /// The music extensions, read again with the page (their library isn't observed) for the Music section's row.
     @State private var musicExtensions: [MusicExtension] = []
     #if !os(tvOS)
@@ -949,6 +982,12 @@ struct SourcesLibraryView: View {
                                 }
                             }
                         }
+                        #if !os(tvOS)
+                        .modifier(FolderDropTarget(folderID: group.folderID, target: $folderDropTarget) { dragged in
+                            guard let folderID = group.folderID else { return false }
+                            return store.moveSubscription(dragged, toFolder: folderID)
+                        })
+                        #endif
                         .accessibilityIdentifier("sources.collection." + SourceLists.accessibilityID(group.id))
                 case .subscription(let entry):
                     // A Telegram channel's card opens the group its channel is in (#4559).
@@ -1110,8 +1149,12 @@ struct SourcesLibraryView: View {
         // long list (#7701, #7633).
         .contextMenu { DeferredMenuItems { subscriptionMenu(entry) } }
         #if !os(tvOS)
-        // Sorted by name or status, a card moved would change the merge order and stay where it is.
-        .modifier(SubscriptionReordering(address: entry.address, on: subscriptionOrder == .custom, target: $subscriptionDropTarget) {
+        // Sorted by name or status, a card moved would change the merge order and stay where it is,
+        // though it can still be dragged into a group card (#11123).
+        .modifier(SubscriptionReordering(address: entry.address,
+                                         canDrag: subscriptionOrder == .custom || !store.sourceFolders.isEmpty,
+                                         canReorder: subscriptionOrder == .custom,
+                                         target: $subscriptionDropTarget) {
             store.moveSubscription(address: $0, toAddress: entry.address)
         })
         #endif
@@ -1130,6 +1173,24 @@ struct SourcesLibraryView: View {
             .disabled(store.importing)
             Button { open { Self.settingsPage(entry) } } label: {
                 Label(L10n.text("Subscription Settings"), menuIcon: "slider.horizontal.3")
+            }
+            if !store.sourceFolders.isEmpty, let document = store.documents[entry.address],
+               !SourceFolders.groupableSites(in: document).isEmpty {
+                #if os(tvOS)
+                ForEach(store.sourceFolders.folders) { folder in
+                    Button { store.moveSubscription(entry.address, toFolder: folder.id) } label: {
+                        Label(L10n.text("Move to “%@”", folder.name), menuIcon: "folder")
+                    }
+                }
+                #else
+                Menu {
+                    ForEach(store.sourceFolders.folders) { folder in
+                        Button { store.moveSubscription(entry.address, toFolder: folder.id) } label: {
+                            Label(L10n.text("Move to “%@”", folder.name), menuIcon: "folder")
+                        }
+                    }
+                } label: { Label(L10n.text("Add to Group"), menuIcon: "folder") }
+                #endif
             }
             // What every source of this subscription leaves in Playback History (#8501, #2538), in one choice.
             if let document = store.documents[entry.address] { SourceHistoryMenu(subscription: document, title: entry.title) }
@@ -1233,6 +1294,7 @@ struct SourcesLibraryView: View {
         return LibrarySection(id: "drives", title: L10n.text("Cloud Drives"), count: connected,
                               countLabel: L10n.text("%lld connected", connected),
                               footer: LibraryNote.drives(store.extrasUnlocked)) {
+            if let driveActionError { StatusNotice(text: driveActionError) }
             LibraryGrid(minimum: LibraryMetrics.tileMin) {
                 ForEach(entries) { entry in
                     switch entry {
@@ -1303,7 +1365,10 @@ struct SourcesLibraryView: View {
                                             isPresented: Binding(get: { removingServer == server },
                                                                  set: { if !$0 { removingServer = nil } }),
                                             titleVisibility: .visible) {
-                            Button(L10n.text("Remove Server"), role: .destructive) { try? AListServers.remove(server.id); reload() }
+                            Button(L10n.text("Remove Server"), role: .destructive) {
+                                do { try AListServers.remove(server.id); driveActionError = nil } catch { driveActionError = error.localizedDescription }
+                                reload()
+                            }
                             Button(L10n.text("Cancel"), role: .cancel) {}
                         }
                     }
@@ -1366,7 +1431,10 @@ struct SourcesLibraryView: View {
                         .confirmationDialog(L10n.text("Sign Out of %@", DriveTVSignIn.row(service)),
                                             isPresented: Binding(get: { tvSigningOut == service }, set: { if !$0 { tvSigningOut = nil } }),
                                             titleVisibility: .visible) {
-                            Button(L10n.text("Sign Out"), role: .destructive) { try? QuarkTV.signOut(service); tvRevision += 1 }
+                            Button(L10n.text("Sign Out"), role: .destructive) {
+                                do { try QuarkTV.signOut(service); driveActionError = nil } catch { driveActionError = error.localizedDescription }
+                                tvRevision += 1
+                            }
                             Button(L10n.text("Cancel"), role: .cancel) {}
                         }
                     }
@@ -1682,14 +1750,17 @@ struct SourcesLibraryView: View {
         let removable = store.subscriptions.count + SubscriptionExtra.all(store).count
         return LibrarySection(id: "manage", title: L10n.text("Manage")) {
             LibraryGrid(minimum: LibraryMetrics.rowMin) {
-                // A group of the viewer's own, named first, then chosen when adding a source or filled from its card.
-                Button { namingFolder = .new(nil) } label: {
-                    LibraryRow(symbol: "k-folder-blue", tint: .blue, title: L10n.text("New Group…"),
+                // The viewer's own groups, on a page of their own (#10954): a group's card only stands in the
+                // unfiltered, unselecting Subscriptions view, so its menu was the only way to rename or delete it and
+                // out of that view there was none. The page lists every group with the card menu's actions, and
+                // New Group, so this row always leads to them.
+                RouteLink { SourceGroupsView() } label: {
+                    LibraryRow(symbol: "k-folder-blue", tint: .blue, title: L10n.text("Groups"),
                                value: store.sourceFolders.isEmpty ? L10n.text("Your own group for sources")
                                    : L10n.text("%lld groups", store.sourceFolders.folders.count))
                 }
                 .tileButton()
-                .accessibilityIdentifier("sources.newGroup")
+                .accessibilityIdentifier("sources.groups")
                 if store.subscription != nil {
                     Button { hidingSources = true } label: {
                         LibraryRow(symbol: "k-eye-off-teal", tint: .teal, title: L10n.text("Hide or Show Sources"),
@@ -1760,7 +1831,9 @@ struct SourcesLibraryView: View {
                     .accessibilityIdentifier("settings.autoUpdateSubscriptions")
                     .accessibilityValue(mode.title)
                 }
-                if removable > 1 {
+                // Even one subscription needs a visible way out (#10900, #10908): with the row hidden at one,
+                // only the card's long-press menu and its own page could remove it, and neither was found.
+                if removable >= 1 {
                     RouteLink {
                         #if os(tvOS)
                         TVRemoveSubscriptionsPage()
@@ -1769,7 +1842,7 @@ struct SourcesLibraryView: View {
                         #endif
                     } label: {
                         LibraryRow(symbol: "k-trash-red", tint: .red, title: L10n.text("Remove Subscriptions"),
-                                   value: L10n.text("Several at once"))
+                                   value: removable > 1 ? L10n.text("Several at once") : nil)
                     }
                     .tileButton()
                     .accessibilityIdentifier("sources.removeSubscriptions")
@@ -1830,7 +1903,7 @@ struct SourcesLibraryView: View {
     }
 
     private func signOut(_ provider: CloudProvider) {
-        CloudProvider.signOut(provider)
+        do { try CloudProvider.signOut(provider); driveActionError = nil } catch { driveActionError = error.localizedDescription }
         reload()
     }
 
@@ -2010,11 +2083,14 @@ struct LibraryAccount: Identifiable {
 
 extension CloudProvider {
     /// Forgets the drive's sign-in, and the copy a plugin kept of it, then restarts plugin sessions.
-    @MainActor static func signOut(_ provider: CloudProvider) {
-        var accounts = (try? CloudDriveAccounts.load()) ?? CloudDriveAccounts()
+    /// Throws when the accounts can't be read or the cleared ones can't be saved: reading them as
+    /// empty and saving that would forget every other drive too, and a failed save left the
+    /// sign-in in place while the page closed as if it were gone.
+    @MainActor static func signOut(_ provider: CloudProvider) throws {
+        var accounts = try CloudDriveAccounts.loadForChange()
         provider.clear(&accounts)
+        try accounts.save()
         EmbeddedJarHost.forgetPluginSignIns(provider.pluginFiles)
-        try? accounts.save()
         #if os(macOS)
         // The Mac's plugin hosts keep sessions with the old sign-in; elsewhere plugins read it on their next request.
         Task {
@@ -2337,7 +2413,7 @@ enum SourcesPage: String, CaseIterable, Identifiable, Hashable {
         case .manga: L10n.text("Manga")
         case .novels: L10n.text("Novels")
         case .rss: L10n.text("RSS")
-        case .layouts: L10n.text("Player Layouts")
+        case .layouts: L10n.text("Layouts")
         case .manage: L10n.text("Manage")
         }
     }
@@ -3217,7 +3293,10 @@ private struct SubscriptionCard: View {
                     .frame(minWidth: 0, idealWidth: 0, alignment: .leading)
                     if let copy, !copy.sites.isEmpty || !copy.lives.isEmpty {
                         HStack(spacing: 12) {
-                            if !copy.sites.isEmpty { count(L10n.text("%lld sources", copy.sites.count), symbol: "l-grid", ink: ink) }
+                            if !copy.sites.isEmpty {
+                                let visible = copy.sites.filter { !$0.hidden && !store.hiddenSources.contains($0, origin: copy.origin) }.count
+                                count(SubscriptionFiling.sourceCountText(visible: visible, total: copy.sites.count), symbol: "l-grid", ink: ink)
+                            }
                             if !copy.lives.isEmpty { count(L10n.text("%lld live", copy.lives.count), symbol: "l-radio-tower", ink: ink) }
                             // Here, not beside the name, which a narrow card already cuts.
                             if Incognito.shared.coversSubscription(origin: copy.origin) { UnsavedHistoryMark(color: ink.secondary) }
@@ -3935,6 +4014,122 @@ private struct LibraryEmptyCard: View {
         .frame(maxWidth: .infinity)
         .background { LibrarySurface(tint: Brand.indigo, focused: false, strength: 0.5) }
     }
+}
+
+/// The viewer's own groups (#10954), reached from Manage's Groups row: every group, empty ones too, whether or not
+/// its card shows among the subscriptions. A row opens the group's sources as its card does, and its menu is the
+/// card's (`SourceFolderActions`: add sources, hide or show, rename, reorder, delete); New Group ends the list.
+/// Apple TV gets no sheet and no alert on this pushed page (#272): adding sources stays off there, as on the card,
+/// and naming a group is a field in the page instead of the naming alert.
+private struct SourceGroupsView: View {
+    @Environment(Store.self) private var store
+    #if os(tvOS)
+    /// The group being renamed in the page, or a new one being named; the name being typed.
+    @State private var editingFolderID: String?
+    @State private var creatingGroup = false
+    @State private var draftName = ""
+    #else
+    @State private var namingFolder: SourceFolderNaming?
+    @State private var addingToFolder: SourceFolder?
+    #endif
+
+    var body: some View {
+        let groups = store.sourceGroups(includeHidden: false)
+        ScrollView {
+            VStack(alignment: .leading, spacing: LibraryMetrics.sectionSpacing) {
+                LibrarySection(id: "groups", title: L10n.text("Groups"), count: store.sourceFolders.folders.count,
+                               footer: store.sourceFolders.isEmpty ? L10n.text("Your own group for sources") : nil) {
+                    VStack(alignment: .leading, spacing: LibraryMetrics.gridSpacing) {
+                        LibraryGrid(minimum: LibraryMetrics.rowMin) {
+                            ForEach(store.sourceFolders.folders) { folder in
+                                // An empty group has no group of sources yet; its row still opens, as its card does.
+                                let group = groups.first { $0.folderID == folder.id }
+                                    ?? SourceGroup(kind: .folder(folder.id), title: folder.name, sites: [])
+                                RouteLink { SitesView(only: group.id) } label: {
+                                    LibraryRow(symbol: "k-folder-blue", tint: .blue, title: folder.name,
+                                               value: L10n.text("%lld sources", store.sourceCount(in: group)))
+                                }
+                                .tileButton()
+                                .contextMenu {
+                                    #if os(tvOS)
+                                    SourceFolderActions(folder: folder) { renameGroup($0) }
+                                    #else
+                                    SourceFolderActions(folder: folder, add: { addingToFolder = $0 }) { renameGroup($0) }
+                                    #endif
+                                }
+                                .accessibilityIdentifier("sources.group." + folder.id)
+                            }
+                            Button { newGroup() } label: {
+                                LibraryRow(symbol: "k-folder-blue", tint: .blue, title: L10n.text("New Group…"),
+                                           value: L10n.text("Your own group for sources"))
+                            }
+                            .tileButton()
+                            .accessibilityIdentifier("sources.newGroup")
+                        }
+                        #if os(tvOS)
+                        if creatingGroup {
+                            nameEditor(action: L10n.text("Create")) {
+                                store.newSourceFolder(named: draftName, with: nil)
+                                creatingGroup = false
+                            }
+                        } else if let folder = editingFolderID.flatMap(store.sourceFolders.folder(id:)) {
+                            nameEditor(action: L10n.text("Rename")) {
+                                store.sourceFolders.rename(folder.id, to: draftName)
+                                editingFolderID = nil
+                            }
+                        }
+                        #endif
+                    }
+                }
+            }
+            .pageContainer()
+        }
+        .screenBackdrop()
+        // The page is titled Groups: no second heading.
+        .environment(\.librarySectionOwnsPage, true)
+        .screenTitle(L10n.text("Groups"))
+        #if !os(tvOS)
+        .sourceFolderNaming($namingFolder)
+        .sheet(item: $addingToFolder) { SourceFolderPicker(folder: $0) }
+        #endif
+    }
+
+    private func newGroup() {
+        #if os(tvOS)
+        draftName = ""
+        editingFolderID = nil
+        creatingGroup = true
+        #else
+        namingFolder = .new(nil)
+        #endif
+    }
+
+    private func renameGroup(_ folder: SourceFolder) {
+        #if os(tvOS)
+        draftName = folder.name
+        creatingGroup = false
+        editingFolderID = folder.id
+        #else
+        namingFolder = .rename(folder)
+        #endif
+    }
+
+    #if os(tvOS)
+    /// Naming a group in the page, where the alert can't go (#272).
+    @ViewBuilder private func nameEditor(action: String, commit: @escaping () -> Void) -> some View {
+        HStack(spacing: 16) {
+            TextField(L10n.text("Name"), text: $draftName)
+                .accessibilityIdentifier("sources.group.nameField")
+            Button(action, action: commit)
+                .accessibilityIdentifier("sources.group.nameCommit")
+            Button(L10n.text("Cancel")) {
+                editingFolderID = nil
+                creatingGroup = false
+            }
+            .accessibilityIdentifier("sources.group.nameCancel")
+        }
+    }
+    #endif
 }
 
 // MARK: Add a Source

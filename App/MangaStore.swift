@@ -22,6 +22,13 @@ import TVCore
             self.selectedSource = visibleSources.first?.key
         }
     }
+    /// Hides the source being browsed, from its own page (#10896): looked at, found wanting, gone, without going
+    /// back to search for it among the installed sources. Browsing moves to the next visible source, as
+    /// `setHidden` already does; the notice says where it can be shown again.
+    func hideBrowsedSource(_ key: String) {
+        setHidden(true, [key])
+        notice = L10n.text("Hidden “%@”. Show it again under Comic Sources › Check Comic Sources.", name(of: key))
+    }
     /// What a comic search matches: the title, or the author in the subtitle, as book search offers (#10039).
     var searchDimension: CatalogSearchDimension = CatalogSearchDimension(rawValue: UserDefaults.standard.string(forKey: "manga.searchDimension") ?? "") ?? .title {
         didSet { UserDefaults.standard.set(searchDimension.rawValue, forKey: "manga.searchDimension") }
@@ -781,9 +788,10 @@ extension MangaCard {
     }
 }
 
-/// Opens a comic's page.
+/// Opens a comic's page, or goes straight back into the reader where the shelf or the history asks (#11150).
 struct MangaComicLink: View {
     let comic: MangaComic
+    var continuesReading = false
     var caption: String? = nil
     var showsSource = false
     var newChapters = 0
@@ -791,7 +799,7 @@ struct MangaComicLink: View {
     /// Off among the favorites themselves.
     var marksSaved = true
     var body: some View {
-        RouteLink { MangaDetailView(comic: comic) } label: {
+        RouteLink { MangaDetailView(comic: comic, continuesReading: continuesReading) } label: {
             MangaCard(comic: comic, caption: caption, showsSource: showsSource, newChapters: newChapters,
                       remainingChapters: remainingChapters, marksSaved: marksSaved)
         }

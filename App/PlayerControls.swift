@@ -497,7 +497,7 @@ final class PlayerControlsController: UIViewController {
     /// The list buttons' words are dropped for want of room (`fitWords`), and the row's width with them.
     private var wordsDropped = false
     private var fullRowWidth: CGFloat = 0
-    /// The viewer's own arrangement (Sources › Player Layouts), in charge once its script answered.
+    /// The viewer's own arrangement (Sources › Layouts), in charge once its script answered.
     private var stage: PlayerLayoutStage?
     /// The layout that failed, not to be tried again while this player is open.
     private var failedLayout: Int?
@@ -835,15 +835,18 @@ final class PlayerControlsController: UIViewController {
     private var offered: Set<ObjectIdentifier> = []
     /// Off for the standard arrangement alone (`PlayerLayoutComparison`).
     var usesLayouts = true
+    /// A script to try out of sight (`PlayerLayoutTrial`) instead of the chosen layout, and how it failed.
+    var trying: LayoutProject?
+    private(set) var tryFailure: Error?
     /// They fade on their own.
     private static let apart: Set<String> = ["Lock", "SaveFrame"]
 
-    /// Starts, changes or drops the layout as Sources › Player Layouts says.
+    /// Starts, changes or drops the layout as Sources › Layouts says.
     private func syncLayout() {
         let library = PlayerLayoutLibrary.shared
         guard stage?.revision != library.revision, failedLayout != library.revision else { return }
         dropLayout()
-        guard usesLayouts, let source = library.playing else { return }
+        guard usesLayouts, let source = trying ?? library.playing else { return }
         stage = PlayerLayoutStage(source: source, revision: library.revision, chrome: chrome, shades: (topScrim, bottomScrim), clock: clock, hooks: .init(
             part: { [weak self] in self?.part($0) },
             measure: { [weak self] in self?.measure($0, $1, $2, $3, $4) ?? .zero },
@@ -866,7 +869,7 @@ final class PlayerControlsController: UIViewController {
 
     private func layoutFailed(_ error: Error) {
         failedLayout = PlayerLayoutLibrary.shared.revision
-        PlayerLayoutLibrary.shared.failed(error)
+        if trying == nil { PlayerLayoutLibrary.shared.failed(error) } else { tryFailure = error }
         dropLayout()
         showChrome()
     }
@@ -1055,8 +1058,8 @@ final class PlayerControlsController: UIViewController {
         }
     }
 
-    #if DEBUG
-    /// Where every part that shows is, for comparing the template with the standard arrangement (`PlayerLayoutComparison`).
+    /// Where every part that shows is, to try a layout (`PlayerLayoutTrial`) and to compare the template with the standard
+    /// arrangement (`PlayerLayoutComparison`).
     var places: [String: CGRect] {
         view.layoutIfNeeded()
         for group in [toolbar, audioOverflow, lists, choices] { group.layoutIfNeeded() }
@@ -1071,7 +1074,6 @@ final class PlayerControlsController: UIViewController {
         return out
     }
     var layoutReady: Bool { scripted }
-    #endif
 
     // MARK: Hosted views
 

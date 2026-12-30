@@ -53,6 +53,13 @@ private let base = PlayerLayoutScript.samples[0]
         for text in ["import x from 'https://example.com/a.js'; export default () => Back()", "import x from 'assets://tvbox/prelude.js'; export default () => Back()"] {
             await #expect(throws: PlayerLayoutError.self) { _ = try await PlayerLayoutScript.load(text) }
         }
+        // The files of its own project, and none beside them.
+        func project(_ files: [String: String]) throws -> LayoutProject { try LayoutProject(files: files.merging(["project.json": #"{"pages":{"player":"pages/player.js"}}"#]) { $1 }) }
+        let own = try project(["pages/player.js": "import { word } from '../shared/words.js'; export default () => HStack(Back(), Text(word))", "shared/words.js": "export { word } from './deep.js'", "shared/deep.js": "export const word = 'found'"])
+        #expect(try await PlayerLayoutScript.load(own).render(base).view.children.last?.options["text"] == .string("found"))
+        for name in ["../../out.js", "./gone.js", "shared/deep.js", "layout://main"] {
+            await #expect(throws: PlayerLayoutError.self, "\(name)") { _ = try await PlayerLayoutScript.load(project(["pages/player.js": "import '\(name)'; export default () => Back()", "shared/deep.js": ""])) }
+        }
         // Loaded later, too.
         let late = try await PlayerLayoutScript.load("let got = 'nothing'; import('layout://other').then(() => got = 'loaded', () => {}); export default () => HStack(Back(), Text(got))")
         _ = try await late.render(base)
@@ -220,5 +227,52 @@ private let base = PlayerLayoutScript.samples[0]
         #expect(again.items == [item] && again.chosen == item.id)
         again.remove(item.id)
         #expect(again.chosen == nil && again.script == nil && again.items.isEmpty)
+    }
+
+    @Test func aLayoutOfOnesOwnIsChangedAndBroughtBack() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let suite = "layouts-" + UUID().uuidString, defaults = try #require(UserDefaults(suiteName: suite))
+        defer { try? FileManager.default.removeItem(at: folder); defaults.removePersistentDomain(forName: suite) }
+        let library = PlayerLayoutLibrary(folder: folder, defaults: defaults) { _ in Data(PlayerLayoutLibrary.template.utf8) }
+        let first = "export const name = 'Mine'; export default () => Back()", second = first + " // 2"
+        let mine = try await library.keep(first)
+        library.choose(mine.id)
+        #expect(try await library.keep(second, as: mine.id).id == mine.id)
+        #expect(library.items.count == 1 && library.script == second && library.versions(of: mine.id) == [["player.js": first]])
+        // What doesn't work changes nothing.
+        await #expect(throws: PlayerLayoutError.self) { try await library.keep("export default () => 5", as: mine.id) }
+        #expect(library.script == second)
+        try await library.keep(PlayerLayoutLibrary.project(library.versions(of: mine.id)[0]), as: mine.id)
+        #expect(library.script == first && library.versions(of: mine.id) == [["player.js": second], ["player.js": first]])
+        // One added by address keeps following it: a change becomes a copy.
+        let added = try await library.add("https://example.com/a.js")
+        let copy = try await library.keep(first, as: added.id)
+        #expect(copy.id != added.id && copy.address == nil && copy.name == "Mine 2" && library.text(of: added.id) == PlayerLayoutLibrary.template)
+        // Kept for the next launch; no address to update from is no failure.
+        let again = PlayerLayoutLibrary(folder: folder, defaults: defaults)
+        #expect(again.items.map(\.id) == [mine.id, added.id, copy.id])
+        try await again.update(mine.id)
+        #expect(again.text(of: mine.id) == first)
+    }
+
+    @Test func editsCountTogetherOrNotAtAll() throws {
+        #expect(try AgentScriptText.applying([.init(find: "a", replace: "b c"), .init(find: "c", replace: "d")], to: "a") == "b d")
+        #expect(throws: AgentToolError.self) { try AgentScriptText.applying([.init(find: "a", replace: "b"), .init(find: "z", replace: "")], to: "a") }
+    }
+
+    @Test func aButtonThatFailsIsFound() async throws {
+        #expect(try await PlayerLayoutScript.failingTouch(PlayerLayoutLibrary.template) == nil)
+        #expect(try await PlayerLayoutScript.failingTouch("export default ({ player }) => HStack(Back(), Button('star', () => player.jump()))") != nil)
+    }
+}
+
+@Suite struct TitleArtworkTests {
+    @Test func keptOnTheBarePictureOnlyWhenChosen() {
+        // Off, as it starts: the artwork goes with the controls, as it always has (#11037).
+        #expect(!TitleArtwork.showsOnBarePicture(always: false, controls: false))
+        #expect(!TitleArtwork.showsOnBarePicture(always: false, controls: true))
+        // On: kept at the bottom left while the controls are hidden, and not doubled while they show.
+        #expect(TitleArtwork.showsOnBarePicture(always: true, controls: false))
+        #expect(!TitleArtwork.showsOnBarePicture(always: true, controls: true))
     }
 }

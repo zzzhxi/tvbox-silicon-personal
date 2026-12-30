@@ -119,6 +119,49 @@ struct PlaybackFailureTests {
         #expect(!PlaybackFailure.isLoopbackRefusal(remote, errorCode: NSURLErrorCannotConnectToHost))
     }
 
+    @Test func detectsIPv6LoopbackRefusalsAndLiveServers() async {
+        let v6 = URL(string: "http://[::1]:19979/proxy?id=1")!
+        let v6TLS = URL(string: "https://[::1]:19979/proxy")!
+        let remote = URL(string: "https://cdn.example.com/video.m3u8")!
+        #expect(PlaybackFailure.isLoopbackRefusal(v6, errorCode: NSURLErrorCannotConnectToHost))
+        #expect(PlaybackFailure.isLoopbackRefusal(v6TLS, errorCode: NSURLErrorNetworkConnectionLost))
+        #expect(!PlaybackFailure.isLoopbackRefusal(v6, errorCode: NSURLErrorTimedOut))
+        #expect(!PlaybackFailure.isLoopbackRefusal(v6, errorCode: nil))
+        #expect(!PlaybackFailure.isLoopbackRefusal(remote, errorCode: NSURLErrorCannotConnectToHost))
+        #expect(await PlaybackFailure.loopbackPortRefuses(remote) == false)
+        let local = PlaybackFailure.describe(error(NSURLErrorDomain, NSURLErrorCannotConnectToHost),
+                                             host: "::1", isLoopback: true, language: "en")
+        #expect(local.kind == .localService)
+        #expect(local.details?.contains("::1") == false)
+
+        // Bind a real IPv6 loopback listener on an ephemeral port, then release it.
+        let descriptor = socket(AF_INET6, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { return }
+        var open = true
+        defer { if open { close(descriptor) } }
+        var address = sockaddr_in6()
+        address.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
+        address.sin6_family = sa_family_t(AF_INET6)
+        address.sin6_port = 0
+        guard inet_pton(AF_INET6, "::1", &address.sin6_addr) == 1,
+              withUnsafePointer(to: &address, {
+                  $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                      bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in6>.size))
+                  }
+              }) == 0, listen(descriptor, 1) == 0 else { return }
+        var bound = sockaddr_in6()
+        var length = socklen_t(MemoryLayout<sockaddr_in6>.size)
+        guard getsockname(descriptor,
+                          withUnsafeMutablePointer(to: &bound) {
+                              $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { $0 }
+                          }, &length) == 0 else { return }
+        let live = URL(string: "http://[::1]:\(Int(bound.sin6_port.byteSwapped))/p")!
+        #expect(await PlaybackFailure.loopbackPortRefuses(live) == false)
+        close(descriptor)
+        open = false
+        #expect(await PlaybackFailure.loopbackPortRefuses(live))
+    }
+
     @Test func offlineGuardBlocksAutomaticLineSwitchFromRawErrorAlone() {
         let directOffline = error(NSURLErrorDomain, NSURLErrorNotConnectedToInternet)
         let nestedDataNotAllowed = error("AVFoundationErrorDomain", -11800,
@@ -128,5 +171,34 @@ struct PlaybackFailureTests {
         #expect(PlaybackFailure.describe(nil).allowsAutomaticLineSwitch)
         #expect(PlaybackFailure.describe(error(NSURLErrorDomain, NSURLErrorCannotConnectToHost)).allowsAutomaticLineSwitch)
         #expect(PlaybackFailure.describe(error("AVFoundationErrorDomain", -11828)).allowsAutomaticLineSwitch)
+    }
+
+    @Test func sourceFallbackTriesAtMostThreeOtherSourcesAndNeverLoops() {
+        var fallback = PlaybackSourceFallback()
+        let scope = PlaybackSourceFallback.scope(for: context(flag: "Line A", name: "第5集"))
+        // The same episode from another source names the same scope, by its number.
+        #expect(scope == PlaybackSourceFallback.scope(for: context(flag: "HD", name: "05")))
+        #expect(scope != PlaybackSourceFallback.scope(for: context(flag: "HD", name: "第6集")))
+
+        fallback.markSiteTried(scope: scope, site: "dead")
+        let candidates = [(id: "dead\u{1F}v1", site: "dead"), (id: "a\u{1F}v1", site: "a"),
+                          (id: "a\u{1F}v2", site: "a"), (id: "b\u{1F}v1", site: "b"),
+                          (id: "c\u{1F}v1", site: "c"), (id: "d\u{1F}v1", site: "d")]
+        // The source that failed first is not tried straight back, and one copy per source.
+        #expect(fallback.next(scope: scope, candidates: candidates) == "a\u{1F}v1")
+        #expect(fallback.next(scope: scope, candidates: candidates) == "b\u{1F}v1")
+        #expect(fallback.canTry(scope: scope))
+        #expect(fallback.next(scope: scope, candidates: candidates) == "c\u{1F}v1")
+        #expect(!fallback.canTry(scope: scope))
+        #expect(fallback.next(scope: scope, candidates: candidates) == nil)
+        #expect(fallback.attempts == PlaybackSourceFallback.limit)
+
+        // Another episode starts a fresh budget; resetting does too.
+        let nextScope = PlaybackSourceFallback.scope(for: context(flag: "HD", name: "第6集"))
+        #expect(fallback.canTry(scope: nextScope))
+        #expect(fallback.next(scope: nextScope, candidates: candidates) == "dead\u{1F}v1")
+        fallback.reset()
+        #expect(fallback.canTry(scope: scope))
+        #expect(fallback.attempts == 0)
     }
 }

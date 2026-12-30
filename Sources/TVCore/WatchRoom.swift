@@ -2,7 +2,7 @@ import Foundation
 
 // Watch Together (App/WatchTogether*.swift, Services/watch-room): what a room is, as its server sends it, and the
 // connection to it. A title is only what it is called: everyone plays it from their own sources, or from the one the host
-// lends the room (`WatchShared`).
+// lends the people they say yes to (`WatchShared`).
 
 /// The title a room watches, by what it is called.
 public struct WatchTitle: Codable, Hashable, Sendable {
@@ -89,6 +89,73 @@ public struct WatchTitle: Codable, Hashable, Sendable {
     }
 }
 
+/// The offset a viewer lined their copy up by, remembered on this device per title: the same copy's intro is the same
+/// length next episode and next room, so it is kept by title and season, not by episode. Live has no offset to line up.
+public struct WatchAheadMemory: Codable, Equatable, Sendable {
+    public static let limit = 100
+    public private(set) var offsets: [String: Double] = [:]
+    /// Oldest first, so the least recently lined up goes when the memory is full.
+    public private(set) var order: [String] = []
+    public init() {}
+
+    /// Nothing kept before (an older app never wrote this), or nothing readable: an empty memory, never a crash.
+    public static func decoded(from data: Data?) -> WatchAheadMemory {
+        guard let data, var memory = try? JSONDecoder().decode(WatchAheadMemory.self, from: data) else { return WatchAheadMemory() }
+        memory.sanitize()
+        return memory
+    }
+    public func encoded() -> Data? { try? JSONEncoder().encode(self) }
+
+    public func ahead(for title: WatchTitle) -> Double { title.aheadKey.flatMap { offsets[$0] }.map(Self.clamped) ?? 0 }
+    public mutating func remember(_ ahead: Double, for title: WatchTitle) {
+        guard let key = title.aheadKey else { return }
+        order.removeAll { $0 == key }
+        guard ahead.isFinite, ahead != 0 else { offsets[key] = nil; return }
+        offsets[key] = Self.clamped(ahead)
+        order.append(key)
+        while order.count > Self.limit { offsets[order.removeFirst()] = nil }
+    }
+    private mutating func sanitize() {
+        offsets = offsets.filter { $0.value.isFinite && $0.value != 0 }.mapValues(Self.clamped)
+        var seen = Set<String>()
+        order = order.filter { offsets[$0] != nil && seen.insert($0).inserted }
+        order += offsets.keys.filter { !order.contains($0) }.sorted()
+        while order.count > Self.limit { offsets[order.removeFirst()] = nil }
+    }
+    private static func clamped(_ ahead: Double) -> Double { min(600, max(-600, ahead)) }
+}
+
+extension WatchTitle {
+    /// Which title an offset is remembered for. TMDB's id when known, else the name as the room calls it; a title known
+    /// one way one time and the other way the next simply starts at zero again, never at another title's offset.
+    var aheadKey: String? {
+        guard !isLive else { return nil }
+        let parts = tmdb.map { ["tmdb", kind ?? "", String($0), String(season ?? 0)] }
+            ?? ["name", kind ?? "", name, String(year ?? 0), String(season ?? 0)]
+        return parts.joined(separator: "\u{1F}")
+    }
+
+    /// Match each line separately so a missing drive never changes the episode or crosses seasons.
+    /// A borrowed subscription gets no drive grants, even when this viewer has signed in locally.
+    public func guestEpisodes(in all: [Episode], lent: Bool, signedIn: (PreferredCloudLine) -> Bool) -> [Episode] {
+        let lines = Dictionary(grouping: all, by: \.flag)
+        var seen = Set<String>(), later: [Episode] = []
+        let first: [Episode] = all.compactMap { item in
+            let flag = item.flag
+            guard seen.insert(flag).inserted, let line = lines[flag] else { return nil }
+            if let season, let numbered = SeasonTitles.parse(flag).season, numbered != season { return nil }
+            guard let match = episode(in: line) else { return nil }
+            if let drive = PreferredCloudLine.provider(of: flag), ![.xunlei, .pan123, .tianyi, .mobile, .guangya].contains(drive) {
+                if lent { return nil }
+                // Not signed in here, but the source's own plugin may be: after the lines sure to play.
+                if !signedIn(drive) { later.append(match); return nil }
+            }
+            return match
+        }
+        return first + later
+    }
+}
+
 public struct WatchPerson: Codable, Hashable, Sendable, Identifiable {
     /// Where they are with the title. A status from a newer server reads as `choosing`.
     public enum Status: String, Codable, Sendable {
@@ -144,6 +211,7 @@ public struct WatchRoom: Codable, Equatable, Sendable {
     public let pass: String
     public var title: WatchTitle
     public var host: String
+    public var tracks: WatchTracks?
     public var locked: Bool
     public var started: Bool
     public var play: WatchPlay
@@ -151,6 +219,10 @@ public struct WatchRoom: Codable, Equatable, Sendable {
     public var messages: [WatchMessage]
     /// The host's subscription, for whoever doesn't have the title.
     public var shared: WatchShared?
+    /// The room lets the host choose who gets it. An older server gives it to everyone, so nothing is lent there.
+    public var canGrant: Bool?
+    /// Who the host lends to; only the host is told.
+    public var grants: [String]?
 
     public init(code: String, pass: String = "", title: WatchTitle, host: String, locked: Bool = false, started: Bool = false,
                 play: WatchPlay = WatchPlay(playing: false, position: 0, at: 0), people: [WatchPerson], messages: [WatchMessage] = [], shared: WatchShared? = nil) {
@@ -191,6 +263,35 @@ public enum WatchReaction: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// Language and accessibility role only. A missing hint leaves the viewer's own choice alone.
+public struct WatchTracks: Codable, Equatable, Sendable {
+    public var audio: String?
+    public var subtitles: String?
+
+    public init(audio: String?, subtitles: String?) {
+        self.audio = audio
+        self.subtitles = subtitles
+    }
+
+    public static func hint(_ option: TrackLabel.Option) -> String? {
+        guard let language = option.language else { return nil }
+        let parts = TrackLanguage.parts(language)
+        let tag = parts.base + (parts.variant.map { "-" + $0 } ?? "")
+        guard parts.base != "und", tag.wholeMatch(of: /[a-z]{2,3}(-[a-z]{2,4})?/) != nil else { return nil }
+        return tag + ":" + String(option.kind.rawValue)
+    }
+
+    public static func match(_ hint: String, in options: [TrackLabel.Option]) -> Int? {
+        let fields = hint.split(separator: ":")
+        guard fields.count == 2, let kind = Int(fields[1]) else { return nil }
+        let tags = options.map { option -> String? in
+            guard option.kind.rawValue == kind, let tag = self.hint(option) else { return nil }
+            return String(tag.prefix { $0 != ":" })
+        }
+        return TrackLanguage.candidates(String(fields[0]), among: tags).first
+    }
+}
+
 public enum WatchEvent: Equatable, Sendable {
     case hello(you: String, room: WatchRoom)
     case people([WatchPerson], host: String)
@@ -199,15 +300,17 @@ public enum WatchEvent: Equatable, Sendable {
     case title(WatchTitle, WatchPlay)
     case chat(WatchMessage)
     case react(by: String, WatchReaction)
+    case tracks(WatchTracks)
     case lock(Bool)
     /// `off`: its owner took it back, so nobody goes on with it.
-    case shared(WatchShared?, off: Bool)
+    case shared(WatchShared?, off: Bool, grants: [String]?)
 
     private struct Wire: Decodable {
         let type: String
         var you: String?, room: WatchRoom?, people: [WatchPerson]?, host: String?, play: WatchPlay?, seek: Bool?, title: WatchTitle?
+        var tracks: WatchTracks?
         var message: WatchMessage?, by: String?, reaction: String?, locked: Bool?, sent: Double?, now: Double?
-        var shared: WatchShared?, off: Bool?
+        var shared: WatchShared?, off: Bool?, grants: [String]?
     }
     /// The server's own clock, when the message carries it.
     static func read(_ text: String) -> (event: WatchEvent?, sent: Double?, now: Double?)? {
@@ -220,8 +323,9 @@ public enum WatchEvent: Equatable, Sendable {
         case "title": wire.title.flatMap { title in wire.play.map { .title(title, $0) } }
         case "chat": wire.message.map { .chat($0) }
         case "react": wire.by.flatMap { by in wire.reaction.flatMap(WatchReaction.init).map { .react(by: by, $0) } }
+        case "tracks": wire.tracks.map { .tracks($0) }
         case "lock": wire.locked.map { .lock($0) }
-        case "shared": .shared(wire.shared, off: wire.off ?? false)
+        case "shared": .shared(wire.shared, off: wire.off ?? false, grants: wire.grants)
         default: nil
         }
         return (event, wire.type == "time" ? wire.sent : nil, wire.now)
@@ -231,16 +335,21 @@ public enum WatchEvent: Equatable, Sendable {
 public enum WatchCommand: Sendable {
     case status(WatchPerson.Status), start(position: Double), play(playing: Bool, position: Double, seek: Bool), title(WatchTitle)
     case chat(String), react(WatchReaction), lock(Bool), host(String), remove(String), leave, time(Double)
-    /// Nil takes it back.
+    case tracks(WatchTitle, WatchTracks)
+    /// Nil takes it back. Only the people the host said yes to get the subscription in it.
     case share(WatchShared?)
+    /// Yes to one person; nil takes it back from them.
+    case grant(String, WatchShared?)
 
     private struct Wire: Encodable {
         let type: String
+        var tracks: WatchTracks?
         var status: String?, position: Double?, playing: Bool?, seek: Bool?, title: WatchTitle?, text: String?, reaction: String?
-        var locked: Bool?, person: String?, sent: Double?, shared: WatchShared?
+        var locked: Bool?, person: String?, sent: Double?, shared: WatchShared?, granted: Bool?
     }
     var text: String {
         let wire: Wire = switch self {
+        case .tracks(let title, let tracks): Wire(type: "tracks", tracks: tracks, title: title)
         case .status(let status): Wire(type: "status", status: status.rawValue)
         case .start(let position): Wire(type: "start", position: position)
         case .play(let playing, let position, let seek): Wire(type: "play", position: position, playing: playing, seek: seek)
@@ -251,7 +360,8 @@ public enum WatchCommand: Sendable {
         case .host(let person): Wire(type: "host", person: person)
         case .remove(let person): Wire(type: "remove", person: person)
         case .leave: Wire(type: "leave")
-        case .share(let shared): Wire(type: "share", shared: shared)
+        case .share(let shared): Wire(type: "share", shared: shared, granted: shared == nil ? nil : true)
+        case .grant(let person, let shared): Wire(type: "grant", person: person, shared: shared)
         case .time(let sent): Wire(type: "time", sent: sent)
         }
         return (try? JSONEncoder().encode(wire)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
@@ -289,7 +399,7 @@ public enum WatchRoomService {
     }
 
     public enum Failure: LocalizedError, Equatable {
-        case signedOut, full, removed, gone, tooMany, unavailable
+        case signedOut, full, removed, gone, tooMany, unavailable, replaced
         public var errorDescription: String? {
             switch self {
             case .signedOut: L10n.text("You've been signed out. Sign in again.")
@@ -297,6 +407,7 @@ public enum WatchRoomService {
             case .removed: L10n.text("The host removed you from this room.")
             case .gone: L10n.text("This room has closed. Ask for a new link, or start a room of your own.")
             case .tooMany: L10n.text("Too many tries. Wait a minute and try again.")
+            case .replaced: L10n.text("This seat is open in another window.")
             case .unavailable: L10n.text("Couldn't reach the room. Check your connection and try again.")
             }
         }
@@ -471,7 +582,7 @@ public enum WatchEntry: Sendable, Equatable {
         case 4003: return (talked, .removed)
         case 4004: return (talked, .gone)
         // The same account came in again from this device.
-        case 4000: return (talked, .unavailable)
+        case 4000: return (talked, .replaced)
         default: return (talked, talked ? nil : WatchRoomService.Failure(status: (socket.response as? HTTPURLResponse)?.statusCode))
         }
     }

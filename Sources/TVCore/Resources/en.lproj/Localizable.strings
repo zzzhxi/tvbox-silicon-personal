@@ -74,6 +74,8 @@
 "Tap the heart next to a live channel to save it on this device." = "Tap the heart next to a live channel to save it on this device.";
 "Films" = "Films";
 "Saved Episodes" = "Saved Episodes";
+"Source Unavailable" = "Source Unavailable";
+"These favorites' source is off or gone. Tap one to search the current sources by title." = "These favorites' source is off or gone. Tap one to search the current sources by title.";
 "Save a live channel, a video, an episode, a song, or a cloud file with the heart." = "Save a live channel, a video, an episode, a song, or a cloud file with the heart.";
 "Unable to save favorites: %@" = "Unable to save favorites: %@";
 "Tap the heart on a show's page or next to a live channel to save it on this device." = "Tap the heart on a show's page or next to a live channel to save it on this device.";
@@ -89,6 +91,7 @@
 "Unable to Load Channels" = "Unable to Load Channels";
 "Retry" = "Retry";
 "No Matching Channels" = "No Matching Channels";
+"No Matching Options" = "No Matching Options";
 "Search channels" = "Search channels";
 "Refresh" = "Refresh";
 "Built-in Runtime · Experimental" = "Built-in Runtime · Experimental";
@@ -604,6 +607,7 @@
 "Finishing…" = "Finishing…";
 "Paused" = "Paused";
 "Caching failed" = "Caching failed";
+"Caching failed: %@" = "Caching failed: %@";
 "1 episode" = "1 episode";
 "%lld episodes" = "%lld episodes";
 "Play %@" = "Play %@";
@@ -744,6 +748,7 @@
 "Removing a title also clears its cached content and skip times." = "Removing a title also clears its cached content and skip times.";
 "Auto-play next episode" = "Auto-play next episode";
 "Precache next episode" = "Precache next episode";
+"Switch source automatically when playback fails" = "Switch source automatically when playback fails";
 "Precache Size" = "Precache Size";
 "Start Precaching" = "Start Precaching";
 "When %@ has played" = "When %@ has played";
@@ -891,7 +896,9 @@
 "Check your network connection and try again." = "Check your network connection and try again.";
 "No Matching Songs" = "No Matching Songs";
 "Try the song's full name, or add the artist." = "Try the song's full name, or add the artist.";
-"%@ didn't answer, so these results are from the other catalog." = "%@ didn't answer, so these results are from the other catalog.";
+"%@ turned the search away, so these results are from the other catalogs." = "%@ turned the search away, so these results are from the other catalogs.";
+"%@ took too long to answer, so these results are from the other catalogs." = "%@ took too long to answer, so these results are from the other catalogs.";
+"Couldn't reach %@, so these results are from the other catalogs." = "Couldn't reach %@, so these results are from the other catalogs.";
 "Finding the best channel…" = "Finding the best channel…";
 "Quality to be confirmed" = "Quality to be confirmed";
 "Lossy quality" = "Lossy quality";
@@ -1229,6 +1236,8 @@
 "Forward %@ seconds" = "Forward %@ seconds";
 "Picture Size" = "Picture Size";
 "Picture Aspect Ratio" = "Picture Aspect Ratio";
+"Aspect Ratio by Orientation" = "Aspect Ratio by Orientation";
+"Remember a picture aspect ratio for landscape videos and another for portrait videos." = "Remember a picture aspect ratio for landscape videos and another for portrait videos.";
 "Original Aspect Ratio" = "Original Aspect Ratio";
 "Fit" = "Fit";
 "Fill" = "Fill";
@@ -2814,6 +2823,7 @@
 "Video Tags are the short labels above the progress bar in full screen, such as 4K and H265." = "Video Tags are the short labels above the progress bar in full screen, such as 4K and H265.";
 "Show Video Tags" = "Show Video Tags";
 "Always Show Video Tags" = "Always Show Video Tags";
+"Always Show Title Artwork" = "Always Show Title Artwork";
 "Battery Percentage" = "Battery Percentage";
 "Always Show" = "Always Show";
 "Transparent Background" = "Transparent Background";
@@ -2866,6 +2876,8 @@
 "%@ didn't play. Trying %@." = "%@ didn't play. Trying %@.";
 "Trying %@…" = "Trying %@…";
 "another line" = "another line";
+"another source" = "another source";
+"No other source could play this episode." = "No other source could play this episode.";
 "PGS bitmap subtitles use this size and position." = "PGS bitmap subtitles use this size and position.";
 
 // Online intro and outro times, opt-in (#2653).
@@ -3153,6 +3165,7 @@
 "Incognito Is On" = "Incognito Is On";
 "Turn Off Incognito" = "Turn Off Incognito";
 "Nothing you watch, read or search is saved to history." = "Nothing you watch, read or search is saved to history.";
+"Nothing you watch, listen to, read or search is saved to history." = "Nothing you watch, listen to, read or search is saved to history.";
 "Incognito: not saved to history" = "Incognito: not saved to history";
 // App Lock and Profile Lock (#2978, #3000).
 "Immediately" = "Immediately";
@@ -3565,7 +3578,7 @@
 "Enter the code shown on the screen." = "Enter the code shown on the screen.";
 "Code" = "Code";
 "That code isn't right." = "That code isn't right.";
-"Paste a subscription or live playlist address. Nothing is added until you confirm it on the screen." = "Paste a subscription or live playlist address. Nothing is added until you confirm it on the screen.";
+"Choose a local file or paste a subscription or live playlist address. Nothing is added until you confirm it on the screen." = "Choose a local file or paste a subscription or live playlist address. Nothing is added until you confirm it on the screen.";
 "Subscription or live playlist URL" = "Subscription or live playlist URL";
 "Program guide (EPG) URL (optional)" = "Program guide (EPG) URL (optional)";
 "Enter a subscription URL." = "Enter a subscription URL.";
@@ -3886,6 +3899,9 @@
 "Black Gold and Pink are for Pro members." = "Black Gold and Pink are for Pro members.";
 "Liquid Glass" = "Liquid Glass";
 "Controls Style" = "Controls Style";
+"Menu Bar Playback Style" = "Menu Bar Playback Style";
+"Minimal (Menu Bar)" = "Minimal";
+"Waveform" = "Waveform";
 "Classic draws the player's buttons without Liquid Glass." = "Classic draws the player's buttons without Liquid Glass.";
 "New Player Controls (Beta)" = "New Player Controls (Beta)";
 "If the app closes while playing, turn this off to go back to the previous controls, and send feedback." = "If the app closes while playing, turn this off to go back to the previous controls, and send feedback.";
@@ -4318,8 +4334,6 @@
 "%lld feeds could not be refreshed; their saved articles stay." = "%lld feeds could not be refreshed; their saved articles stay.";
 "“%@” could not be refreshed; its saved articles stay." = "“%@” could not be refreshed; its saved articles stay.";
 "Music Sources" = "Music Sources";
-"Tap the plus beside another source to show its lists under the chosen one's, up to %lld." = "Tap the plus beside another source to show its lists under the chosen one's, up to %lld.";
-"Also Show on the Music Page" = "Also Show on the Music Page";
 "%lld servers" = "%lld servers";
 "LX Music sources, music extensions and music servers are on the Sources page, with your other sources." = "LX Music sources, music extensions and music servers are on the Sources page, with your other sources.";
 "LX Music sources, music extensions, music servers and local music are on the Sources page, with your other sources." = "LX Music sources, music extensions, music servers and local music are on the Sources page, with your other sources.";
@@ -4966,6 +4980,9 @@
 "Use Source Cover" = "Use Source Cover";
 "Show Chapter Title" = "Show Chapter Title";
 "Show Page Count" = "Show Page Count";
+"Header/Footer Font Size" = "Header/Footer Font Size";
+"Header/Footer Color" = "Header/Footer Color";
+"Header/Footer Margins" = "Header/Footer Margins";
 "Look Up" = "Look Up";
 "Press and Hold" = "Press and Hold";
 "Press and Hold to Read Aloud" = "Press and Hold to Read Aloud";
@@ -5154,6 +5171,7 @@
 "Every comic source is hidden. Show them again under Comic Sources › Check Comic Sources." = "Every comic source is hidden. Show them again under Comic Sources › Check Comic Sources.";
 "Couldn't cache %lld chapters" = "Couldn't cache %lld chapters";
 "Video, Music and Searches" = "Video, Music and Searches";
+"Video and Searches" = "Video and Searches";
 "Not saved to history: %@" = "Not saved to history: %@";
 "New Chapters" = "New Chapters";
 "New Chapter Alerts" = "New Chapter Alerts";
@@ -5370,6 +5388,9 @@
 "We'll remind you the day it opens" = "We'll remind you the day it opens";
 "Remind Me" = "Remind Me";
 "Turn Off Reminder" = "Turn Off Reminder";
+"Batch Reminders" = "Batch Reminders";
+"Remind Me (%lld)" = "Remind Me (%lld)";
+"%lld reminders set" = "%lld reminders set";
 "In theaters today" = "In theaters today";
 /* Settings › Local Cache › AI Models */
 "AI Models" = "AI Models";
@@ -5518,6 +5539,7 @@
 "Show in One Row" = "Show in One Row";
 "Show as Cards" = "Show as Cards";
 "Watch Together" = "Watch Together";
+"A Watch Together room plays at one speed for everyone" = "A Watch Together room plays at one speed for everyone";
 "Together" = "Together";
 "Chat" = "Chat";
 "%lld people" = "%lld people";
@@ -5529,6 +5551,7 @@
 "Pause for a moment, please" = "Pause for a moment, please";
 "I'm back" = "I'm back";
 "This is so good" = "This is so good";
+"No playable lines here. Try your own source or ask the host to switch sources." = "No playable lines here. Try your own source or ask the host to switch sources.";
 "Sign In to Watch Together" = "Sign In to Watch Together";
 "Friends see your name and picture in the room." = "Friends see your name and picture in the room.";
 "Join Another Room" = "Join Another Room";
@@ -5628,8 +5651,6 @@
 
 /* Several subscriptions picked from files at once (#10799) */
 "Imported %lld subscriptions." = "Imported %lld subscriptions.";
-"Share My Source with the Room" = "Share My Source with the Room";
-"Friends in this room can use your source while you're here." = "Friends in this room can use your source while you're here.";
 "Your source can't be shared here. Friends need the title in their own sources." = "Your source can't be shared here. Friends need the title in their own sources.";
 "%@ stopped sharing their source" = "%@ stopped sharing their source";
 "Opening %@'s source…" = "Opening %@'s source…";
@@ -5637,20 +5658,135 @@
 "Couldn't open %@'s source" = "Couldn't open %@'s source";
 "Use %@'s Source" = "Use %@'s Source";
 "Only in this room. Nothing is added to your subscriptions." = "Only in this room. Nothing is added to your subscriptions.";
-"Player Layouts" = "Player Layouts";
+
+/* Hiding the comic source being browsed (#10896) */
+"Hide This Source" = "Hide This Source";
+
+/* Hiding the comic source being browsed (#10896) */
+"Hidden “%@”. Show it again under Comic Sources › Check Comic Sources." = "Hidden “%@”. Show it again under Comic Sources › Check Comic Sources.";
+"Layouts" = "Layouts";
+"A layout project can have at most %d files." = "A layout project can have at most %d files.";
+"The layout project is too large: 2 MB of scripts and 10 MB of pictures at most." = "The layout project is too large: 2 MB of scripts and 10 MB of pictures at most.";
+"The layout project has no project.json." = "The layout project has no project.json.";
+"project.json can't be read." = "project.json can't be read.";
+"project.json: there is no page “%@”. The pages are %@." = "project.json: there is no page “%@”. The pages are %@.";
+"project.json: the file of the page “%@” isn't there." = "project.json: the file of the page “%@” isn't there.";
+"project.json: the page “%@” can't be drawn as “%@”." = "project.json: the page “%@” can't be drawn as “%@”.";
+"project.json names no pages." = "project.json names no pages.";
+"“%@” can't be a file of a layout project." = "“%@” can't be a file of a layout project.";
+"The page has no Episodes, so nothing could be played." = "The page has no Episodes, so nothing could be played.";
+"Use Standard Layout" = "Use Standard Layout";
+"New Project" = "New Project";
+"Add File" = "Add File";
+"Copy Project Guide" = "Copy Project Guide";
+"Title Page" = "Title Page";
+"Video Page" = "Video Page";
+"The page “%@” shows the standard layout. %@" = "The page “%@” shows the standard layout. %@";
+"The player and the app's pages on iPhone and iPad. A layout changes only the pages it has files for." = "The player and the app's pages on iPhone and iPad. A layout changes only the pages it has files for.";
+"A layout can't use the network, your files or your accounts. A player layout doesn't know what you watch; a page's layout sees what that page shows." = "A layout can't use the network, your files or your accounts. A player layout doesn't know what you watch; a page's layout sees what that page shows.";
+"The template is the standard player as a script. New Project starts from an example with Watch Now and Discover in 3D. The guides explain both; or tell the assistant what you want and it writes the layout." = "The template is the standard player as a script. New Project starts from an example with Watch Now and Discover in 3D. The guides explain both; or tell the assistant what you want and it writes the layout.";
 "The layout's script failed: %@" = "The layout's script failed: %@";
 "The layout's script took too long." = "The layout's script took too long.";
 "The layout has no Back button." = "The layout has no Back button.";
 "The layout can't be read." = "The layout can't be read.";
-"This address is a web page, not a player layout. Enter the address of the layout's file." = "This address is a web page, not a player layout. Enter the address of the layout's file.";
+"This address is a web page, not a layout. Enter the address of the layout's file." = "This address is a web page, not a layout. Enter the address of the layout's file.";
 "The player shows the standard layout. %@" = "The player shows the standard layout. %@";
 "Layouts need New Player Controls, in Settings › Playback." = "Layouts need New Player Controls, in Settings › Playback.";
-"The controls of the video player on iPhone and iPad." = "The controls of the video player on iPhone and iPad.";
 "Layout Address" = "Layout Address";
 "Add a Layout" = "Add a Layout";
-"A layout only arranges the player. It can't use the network, your files or your accounts, and doesn't know what you watch." = "A layout only arranges the player. It can't use the network, your files or your accounts, and doesn't know what you watch.";
 "Copy Template" = "Copy Template";
 "Make Your Own" = "Make Your Own";
-"The template is the standard layout as a script. Change it, put the file on a web address and add that address here." = "The template is the standard layout as a script. Change it, put the file on a web address and add that address here.";
 "The layout wasn't added. %@" = "The layout wasn't added. %@";
 "Button" = "Button";
+"The layout is larger than 256 KB." = "The layout is larger than 256 KB.";
+"My Layout" = "My Layout";
+"New Layout" = "New Layout";
+"Edit a Copy" = "Edit a Copy";
+"Paste or Write" = "Paste or Write";
+"Copy Guide" = "Copy Guide";
+"Changing the layout…" = "Changing the layout…";
+"Changed the layout" = "Changed the layout";
+"Testing the layout…" = "Testing the layout…";
+"Tested the layout" = "Tested the layout";
+"Undoing the change…" = "Undoing the change…";
+"Undid the change" = "Undid the change";
+"Looking at the layouts…" = "Looking at the layouts…";
+"Looked at the layouts" = "Looked at the layouts";
+"Undo changes to the layout “%@”?" = "Undo changes to the layout “%@”?";
+"Use the layout “%@”?" = "Use the layout “%@”?";
+"Add a layout from %@?" = "Add a layout from %@?";
+"Delete the layout “%@”?" = "Delete the layout “%@”?";
+"Make a new layout?" = "Make a new layout?";
+"Change the layout “%@”?" = "Change the layout “%@”?";
+
+/* Preferred Cloud Line priority order strings (#11039) */
+"Other Drives" = "Other Drives";
+"Choose drives in priority order. Lines from earlier drives appear first and are preferred on new videos." = "Choose drives in priority order. Lines from earlier drives appear first and are preferred on new videos.";
+/* Buffer Ahead storage limit (#11014) */
+"Buffer Storage Limit" = "Buffer Storage Limit";
+"Default (%@)" = "Default (%@)";
+"Player Clock" = "Player Clock";
+"With Controls" = "With Controls";
+"Audio Only" = "Audio Only";
+/* Recently watched sources first (#10932) */
+"Recently Watched First" = "Recently Watched First";
+"In each group, the sources you watched last come first, going by Playback History." = "In each group, the sources you watched last come first, going by Playback History.";
+/* Source rows on Discover (#10953) */
+"Show on Discover" = "Show on Discover";
+"Remove from Discover" = "Remove from Discover";
+"Rows from Your Sources" = "Rows from Your Sources";
+/* Search within one subscription (#10843) */
+"Videos from this subscription only" = "Videos from this subscription only";
+"Only Video Sources" = "Only Video Sources";
+"Only Music Sources" = "Only Music Sources";
+/* Hide Off-Air Rooms strings (#11085) */
+"Hide Off-Air Rooms" = "Hide Off-Air Rooms";
+"All favorite live rooms are off air." = "All favorite live rooms are off air.";
+"Discover Carousel on Apple TV Home Screen" = "Discover Carousel on Apple TV Home Screen";
+/* Apple TV remote episode switching (#10846) */
+"Up and Down Switch Episodes" = "Up and Down Switch Episodes";
+"While a video plays with the controls hidden, press up on the remote for the previous episode and down for the next." = "While a video plays with the controls hidden, press up on the remote for the previous episode and down for the next.";
+"This seat is open in another window." = "This seat is open in another window.";
+"Move “%@” Up" = "Move “%@” Up";
+"Arrange Playlists" = "Arrange Playlists";
+"Arrange Stations" = "Arrange Stations";
+"Arrange Favorites" = "Arrange Favorites";
+"Drag stations to reorder them. New favorites go at the end." = "Drag stations to reorder them. New favorites go at the end.";
+
+/* Watch Together lending person by person, one row of music sources, Hide Store (#10885, #10968) */
+"Hide Store" = "Hide Store";
+"Takes the store entry out of Settings." = "Takes the store entry out of Settings.";
+"Follow Host Subtitles" = "Follow Host Subtitles";
+"Follow Host Audio" = "Follow Host Audio";
+"Show Its Lists" = "Show Its Lists";
+"Open Source Page" = "Open Source Page";
+"Remove from This Row" = "Remove from This Row";
+"Tap the plus beside another source to keep it in the row on the Music page, up to %lld." = "Tap the plus beside another source to keep it in the row on the Music page, up to %lld.";
+"Keep on the Music Page" = "Keep on the Music Page";
+"Lend My Source…" = "Lend My Source…";
+"Stop Lending My Source" = "Stop Lending My Source";
+"Lend your source to %@?" = "Lend your source to %@?";
+"Lend" = "Lend";
+"If this source uses an account, that account can be banned: it will be used from several IP addresses at once. They also get the subscription's address, with any key in it. Lend it only to people you trust. It ends when you stop it or leave the room." = "If this source uses an account, that account can be banned: it will be used from several IP addresses at once. They also get the subscription's address, with any key in it. Lend it only to people you trust. It ends when you stop it or leave the room.";
+"%@ can use your source while you're here." = "%@ can use your source while you're here.";
+"Your source changed, so it isn't lent any more." = "Your source changed, so it isn't lent any more.";
+"%@ doesn't have this title. Choose their picture to lend your source." = "%@ doesn't have this title. Choose their picture to lend your source.";
+
+/* #10649 */
+"Soft White" = "Soft White";
+"Light Gray" = "Light Gray";
+"Override ASS Style" = "Override ASS Style";
+/* #10868 */
+"%lld / %lld sources" = "%lld / %lld sources";
+/* #10531 */
+"Landscape Covers (Fill)" = "Landscape Covers (Fill)";
+/* #10919 */
+"Remember Last" = "Remember Last";
+"Top Tab Bar" = "Top Tab Bar";
+"iPad Navigation Style" = "iPad Navigation Style";
+/* Menu bar player (#11141), a source's own cloud drive order (#7563) */
+"Shows what is playing in the menu bar. Click it for the timeline and controls, or right-click to play or pause." = "Shows what is playing in the menu bar. Click it for the timeline and controls, or right-click to play or pause.";
+"Cloud Drive Lines" = "Cloud Drive Lines";
+"Use App Settings" = "Use App Settings";
+"Turn this off to give this source its own drive order. iCloud sync brings it to your other devices." = "Turn this off to give this source its own drive order. iCloud sync brings it to your other devices.";
+"Select a drive to put it first." = "Select a drive to put it first.";
